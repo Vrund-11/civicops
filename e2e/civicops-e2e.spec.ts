@@ -84,18 +84,18 @@ test.describe('CivicOps Live Full-Stack E2E Workflow', () => {
       await expect(officer.page.getByRole('heading', { name: uniqueTitle })).toBeVisible();
 
       // Wait briefly for worker outbox relay to save keyword-rules-v1 suggestion
-      await expect(officer.page.getByText(/keyword-rules-v1|Triage Suggestion Review/)).toBeVisible({
+      await expect(officer.page.getByText('Rule-based · keyword-rules-v1')).toBeVisible({
         timeout: 15_000,
       });
 
       await officer.page.getByRole('button', { name: 'Triage report' }).click();
       await officer.page.selectOption('#tr-pri', 'high');
       await officer.page.getByRole('button', { name: 'Save triage' }).click();
-      await expect(officer.page.getByText('Triaged')).toBeVisible();
+      await expect(officer.page.getByText('Triaged', { exact: true }).first()).toBeVisible();
 
       await officer.page.getByRole('button', { name: 'Assign worker' }).click();
       await officer.page.getByRole('button', { name: 'Auto-assign' }).click();
-      await expect(officer.page.getByText('Assigned').first()).toBeVisible();
+      await expect(officer.page.getByText('Assigned', { exact: true }).first()).toBeVisible();
       expect(officer.pageErrors).toEqual([]);
       expect(officer.serverErrors).toEqual([]);
     } finally {
@@ -107,7 +107,7 @@ test.describe('CivicOps Live Full-Stack E2E Workflow', () => {
     try {
       await signInAs(worker.page, 'worker@metro-city.example');
       await worker.page.goto('/tasks');
-      await expect(worker.page.getByText(reportNumber)).toBeVisible();
+      await expect(worker.page.getByText(reportNumber).first()).toBeVisible();
       await worker.page.getByText(reportNumber).first().click();
 
       await worker.page.waitForURL(/\/tasks\/[0-9a-f-]+$/);
@@ -119,7 +119,7 @@ test.describe('CivicOps Live Full-Stack E2E Workflow', () => {
         mimeType: 'image/png',
         buffer: TINY_PNG,
       });
-      await expect(worker.page.getByText('repaired-pole.png')).toBeVisible();
+      await expect(worker.page.getByText('repaired-pole.png').first()).toBeVisible();
       await worker.page.fill('#comp-notes', 'Replaced ballast and tested dusk sensor.');
       await worker.page.getByRole('button', { name: 'Complete Task' }).click();
       await expect(worker.page.getByText('Pending Verification').first()).toBeVisible();
@@ -134,10 +134,16 @@ test.describe('CivicOps Live Full-Stack E2E Workflow', () => {
     try {
       await signInAs(supervisor.page, 'supervisor@metro-city.example');
       await supervisor.page.goto('/verify');
-      await expect(supervisor.page.getByText(reportNumber)).toBeVisible();
-      await expect(supervisor.page.getByText('repaired-pole.png')).toBeVisible();
-      await supervisor.page.getByRole('button', { name: 'Verify resolution' }).first().click();
-      await expect(supervisor.page.getByText(`${reportNumber} verified`)).toBeVisible();
+      const reportLink = supervisor.page.getByRole('link', { name: reportNumber });
+      await expect(reportLink).toBeVisible();
+      const targetCard = supervisor.page
+        .locator('div.rounded-xl')
+        .filter({ has: reportLink })
+        .filter({ has: supervisor.page.getByRole('button', { name: 'Verify resolution' }) })
+        .last();
+      await expect(targetCard.getByText('repaired-pole.png')).toBeVisible();
+      await targetCard.getByRole('button', { name: 'Verify resolution' }).click();
+      await expect(supervisor.page.getByText(`${reportNumber} verified`).first()).toBeVisible();
 
       await supervisor.page.goto('/dashboard');
       await expect(supervisor.page.getByRole('heading', { name: 'Operations analytics' })).toBeVisible();

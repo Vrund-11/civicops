@@ -190,7 +190,7 @@ describe.skipIf(!pgReachable)('core api workflow & concurrency (live PostgreSQL)
     for (const s of specs) {
       const uid = randomUUID();
       const mid = randomUUID();
-      const email = `${s.key}-${suffix}@core-test.example`;
+      const email = `${s.key}-${suffix}@core-test.example`.toLowerCase();
       userIds[s.key] = uid;
 
       await dbCtx.db.insert(users).values({

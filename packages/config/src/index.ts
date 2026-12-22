@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 
 const DEV_JWT_SENTINEL = 'dev-only-insecure-secret-change-me-at-least-32-chars';
+const DEV_DB_PASSWORD_SENTINEL = 'civicops_dev_pw';
+const DEV_SEED_PASSWORD_SENTINEL = 'CivicDev123!';
 
 const boolString = z
   .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
@@ -58,8 +60,9 @@ const envSchema = z
 
     RATE_LIMIT_MAX_GLOBAL: z.coerce.number().int().min(1).max(100000).default(300),
     RATE_LIMIT_MAX_AUTH: z.coerce.number().int().min(1).max(1000).default(10),
+    TRUST_PROXY: boolString.default(false),
 
-    SEED_DEMO_PASSWORD: z.string().min(8).default('CivicDev123!'),
+    SEED_DEMO_PASSWORD: z.string().min(8).default(DEV_SEED_PASSWORD_SENTINEL),
   })
   .superRefine((cfg, ctx) => {
     if (cfg.NODE_ENV === 'production') {
@@ -82,6 +85,27 @@ const envSchema = z
           code: z.ZodIssueCode.custom,
           path: ['S3_ACCESS_KEY'],
           message: 'Production must not use default MinIO credentials.',
+        });
+      }
+      if (cfg.DATABASE_URL.includes(DEV_DB_PASSWORD_SENTINEL)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['DATABASE_URL'],
+          message: 'Production DATABASE_URL must not use the default dev password.',
+        });
+      }
+      if (!cfg.APP_ORIGIN.startsWith('https://')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['APP_ORIGIN'],
+          message: 'Production APP_ORIGIN must use https://.',
+        });
+      }
+      if (cfg.SEED_DEMO_PASSWORD === DEV_SEED_PASSWORD_SENTINEL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SEED_DEMO_PASSWORD'],
+          message: 'Production must not use the default SEED_DEMO_PASSWORD.',
         });
       }
     }

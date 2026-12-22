@@ -19,8 +19,8 @@ async function canActorReceiveEvent(
 ): Promise<boolean> {
   if (!actor.orgId || actor.orgId !== ev.organisationId) return false;
   if (isStaffActor(actor)) return true;
-  if (ev.isInternal) return false;
-  if (!ev.reportId) return true;
+  if (ev.isInternal !== false) return false;
+  if (!ev.reportId) return false;
 
   if (actor.role === 'citizen') {
     const [r] = await db
@@ -70,6 +70,9 @@ export async function registerSseRoutes(
       throw new AppError(404, ERROR_CODES.NOT_FOUND, 'No active organisation.');
     }
     const orgId = actor.orgId;
+    if (actor.exp !== undefined && actor.exp * 1000 <= Date.now()) {
+      throw new AppError(401, ERROR_CODES.UNAUTHENTICATED, 'Access token expired.');
+    }
     const rawLastId =
       (req.headers['last-event-id'] as string | undefined) ??
       (req.query as { lastEventId?: string } | undefined)?.lastEventId;
@@ -105,6 +108,18 @@ export async function registerSseRoutes(
 
     req.raw.on('close', closeStream);
     req.raw.on('error', closeStream);
+
+    if (actor.exp !== undefined) {
+      const remainingMs = Math.min(Math.max(actor.exp * 1000 - Date.now(), 0), 2_147_483_647);
+      const expTimer = setTimeout(() => {
+        if (!closed && !res.writableEnded) {
+          writeSseFrame(res, 'auth_expired', { reason: 'token_expired' });
+        }
+        closeStream();
+      }, remainingMs);
+      expTimer.unref?.();
+      cleanupFns.push(() => clearTimeout(expTimer));
+    }
 
     // Handle Last-Event-ID replay (capped at 100 events / 10 minutes)
     if (rawLastId !== undefined && rawLastId !== '') {

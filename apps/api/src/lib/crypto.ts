@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 import { SignJWT, jwtVerify } from 'jose';
-import type { OrgRole, PlatformRole } from '@civicops/contracts';
+import { ROLE_ENUM, type OrgRole, type PlatformRole } from '@civicops/contracts';
 
 const ARGON2_OPTS = {
+  algorithm: 2 as const, // Algorithm.Argon2id
   memoryCost: 65536,
   timeCost: 3,
   parallelism: 1,
@@ -50,6 +51,7 @@ export interface AccessTokenPayload {
   zoneId: string | null;
   platformRole: PlatformRole;
   jti: string;
+  exp?: number;
 }
 
 export async function signAccessToken(
@@ -81,14 +83,21 @@ export async function verifyAccessToken(
     const key = new TextEncoder().encode(secret);
     const { payload } = await jwtVerify(token, key, { algorithms: ['HS256'] });
     if (typeof payload.sub !== 'string' || typeof payload.jti !== 'string') return null;
+    let role: OrgRole | null = null;
+    if (payload.role !== null && payload.role !== undefined) {
+      const parsedRole = ROLE_ENUM.safeParse(payload.role);
+      if (!parsedRole.success) return null;
+      role = parsedRole.data;
+    }
     return {
       sub: payload.sub,
       orgId: typeof payload.orgId === 'string' ? payload.orgId : null,
-      role: (payload.role as OrgRole | null) ?? null,
+      role,
       deptId: typeof payload.deptId === 'string' ? payload.deptId : null,
       zoneId: typeof payload.zoneId === 'string' ? payload.zoneId : null,
       platformRole: payload.platformRole === 'platform_admin' ? 'platform_admin' : 'none',
       jti: payload.jti,
+      exp: typeof payload.exp === 'number' ? payload.exp : undefined,
     };
   } catch {
     return null;

@@ -164,6 +164,7 @@ export async function registerUserRoutes(
             zoneId: body.zoneId ?? null,
             expiresAt: expiresAt.toISOString(),
             token: rawToken,
+            isInternal: true,
           },
         });
       });

@@ -70,6 +70,46 @@ export interface ProjectionExtras {
   mergedSourceCitizenViewingCanonical?: boolean;
 }
 
+export const PUBLIC_FEED_STATUSES = [
+  'verified',
+  'resolved_pending_verification',
+  'in_progress',
+  'assigned',
+  'triaged',
+] as const;
+
+const SAFE_EVENT_METADATA_KEYS = new Set([
+  'reportNumber',
+  'category',
+  'zoneId',
+  'departmentId',
+  'priority',
+  'safetyCritical',
+  'dueAt',
+  'assignmentMode',
+  'canonicalReportId',
+  'sourceReportId',
+  'reopenCount',
+]);
+
+export function sanitizeEventMetadataForViewer(
+  metadata: unknown,
+  staff: boolean,
+): Record<string, unknown> {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return {};
+  }
+  const src = metadata as Record<string, unknown>;
+  if (staff) return src;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (SAFE_EVENT_METADATA_KEYS.has(k)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function isStaffActor(actor: AuthActor): boolean {
   return Boolean(actor.role && STAFF_ROLES.includes(actor.role));
 }
@@ -120,6 +160,12 @@ export function projectReportForActor(
 
   const staff = isStaffActor(actor);
   const isOwner = report.reporterId === actor.userId;
+  const isPublicOrCanonicalNonOwner =
+    !staff &&
+    !isOwner &&
+    (Boolean(extra.mergedSourceCitizenViewingCanonical) ||
+      Boolean(extra.publicFeedEnabled) ||
+      actor.role === 'citizen');
 
   const base: Record<string, unknown> = {
     id: report.id,
@@ -129,15 +175,21 @@ export function projectReportForActor(
     category: report.category,
     requiredSkill: report.requiredSkill,
     title: report.title,
-    description: extra.mergedSourceCitizenViewingCanonical && !staff && !isOwner
-      ? 'This canonical report tracks the merged issue status.'
-      : report.description,
+    description:
+      extra.mergedSourceCitizenViewingCanonical && !staff && !isOwner
+        ? 'This canonical report tracks the merged issue status.'
+        : report.description,
     priority: report.priority,
     safetyCritical: report.safetyCritical,
     status: report.status,
-    latitude: report.latitude,
-    longitude: report.longitude,
-    locationText: report.locationText,
+    ...(isPublicOrCanonicalNonOwner
+      ? {}
+      : {
+          latitude: report.latitude,
+          longitude: report.longitude,
+          locationText: report.locationText,
+          completionNotes: report.completionNotes,
+        }),
     canonicalReportId: report.canonicalReportId,
     isMerged: Boolean(report.canonicalReportId),
     dueAt: toIso(report.dueAt),
@@ -145,7 +197,6 @@ export function projectReportForActor(
     resolvedAt: toIso(report.resolvedAt),
     verifiedAt: toIso(report.verifiedAt),
     reopenCount: report.reopenCount,
-    completionNotes: report.completionNotes,
     version: report.version,
     createdAt: toIso(report.createdAt),
     updatedAt: toIso(report.updatedAt),
@@ -178,7 +229,7 @@ export function projectReportForActor(
     };
   }
 
-  if (extra.activeAssignment !== undefined) {
+  if (extra.activeAssignment !== undefined && !isPublicOrCanonicalNonOwner) {
     base.activeAssignment = extra.activeAssignment;
   }
 
@@ -203,7 +254,7 @@ export function projectReportForActor(
         toStatus: e.toStatus,
         reason: e.reason,
         isInternal: e.isInternal,
-        metadata: e.metadataJson,
+        metadata: sanitizeEventMetadataForViewer(e.metadataJson, staff),
         actorId: staff ? e.actorId : null,
         createdAt: toIso(e.createdAt),
       }),

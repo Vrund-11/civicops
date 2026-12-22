@@ -30,7 +30,7 @@ interface AuthContextValue {
     phone?: string;
   }) => Promise<AuthSession>;
   logout: () => Promise<void>;
-  refreshSession: () => Promise<void>;
+  refreshSession: () => Promise<AuthSession | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,11 +41,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (): Promise<AuthSession | null> => {
     try {
       const data = await api.get<AuthSession>('/auth/me');
       setSession(data);
       setError(null);
+      return data;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setSession(null);
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
         setError(err instanceof ApiError ? err : null);
       }
+      return null;
     } finally {
       setLoading(false);
     }

@@ -13,7 +13,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { api, isConflictError } from '../lib/api';
-import type { ActiveAssignment } from '../lib/types';
+import { normalizeAssignmentRow } from '../lib/normalize';
+import type { AssignmentMineRow } from '../lib/types';
 import {
   cn,
   formatCategory,
@@ -46,10 +47,11 @@ function useMyAssignments() {
   return useQuery({
     queryKey: ['assignments', 'mine'],
     queryFn: async () => {
-      const res = await api.get<ActiveAssignment[] | { data: ActiveAssignment[] }>(
+      const res = await api.get<AssignmentMineRow[] | { data: AssignmentMineRow[] }>(
         '/assignments/mine',
       );
-      return Array.isArray(res) ? res : res.data;
+      const rows = Array.isArray(res) ? res : res.data;
+      return rows.map(normalizeAssignmentRow);
     },
   });
 }

@@ -346,8 +346,8 @@ export function InviteAcceptPage() {
         { token, fullName: fullName.trim(), password },
         { skipAuthRefresh: true },
       );
-      await refreshSession();
-      navigate('/triage', { replace: true });
+      const session = await refreshSession();
+      navigate(roleHomePath(session?.membership?.role, session?.user.platformRole), { replace: true });
     } catch (err) {
       setError(
         err instanceof ApiError

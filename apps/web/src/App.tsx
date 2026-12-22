@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, RequireAuth, RequireRole } from './lib/auth';
@@ -6,23 +7,52 @@ import { ToastProvider } from './components/ui';
 import { AppShell } from './components/AppShell';
 import { LandingPage } from './pages/LandingPage';
 import { InviteAcceptPage, LoginPage, RegisterPage } from './pages/AuthPages';
-import { ReportNewPage } from './pages/ReportNewPage';
 import { MyReportsPage } from './pages/MyReportsPage';
-import { ReportDetailPage } from './pages/ReportDetailPage';
-import { TriagePage } from './pages/TriagePage';
-import { TaskDetailPage, TasksPage } from './pages/TasksPage';
-import { VerifyPage } from './pages/VerifyPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { MapPage } from './pages/MapPage';
 import { NotificationSettingsPage, NotificationsPage } from './pages/NotificationsPage';
-import {
-  AdminDepartmentsPage,
-  AdminDlqPage,
-  AdminSettingsPage,
-  AdminUsersPage,
-  AdminZonesPage,
-  PlatformOrgsPage,
-} from './pages/AdminPages';
+
+const ReportNewPage = lazy(() =>
+  import('./pages/ReportNewPage').then((m) => ({ default: m.ReportNewPage })),
+);
+const ReportDetailPage = lazy(() =>
+  import('./pages/ReportDetailPage').then((m) => ({ default: m.ReportDetailPage })),
+);
+const TriagePage = lazy(() =>
+  import('./pages/TriagePage').then((m) => ({ default: m.TriagePage })),
+);
+const TasksPage = lazy(() =>
+  import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })),
+);
+const TaskDetailPage = lazy(() =>
+  import('./pages/TasksPage').then((m) => ({ default: m.TaskDetailPage })),
+);
+const VerifyPage = lazy(() =>
+  import('./pages/VerifyPage').then((m) => ({ default: m.VerifyPage })),
+);
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const MapPage = lazy(() =>
+  import('./pages/MapPage').then((m) => ({ default: m.MapPage })),
+);
+const AdminDepartmentsPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.AdminDepartmentsPage })),
+);
+const AdminDlqPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.AdminDlqPage })),
+);
+const AdminSettingsPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.AdminSettingsPage })),
+);
+const AdminUsersPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.AdminUsersPage })),
+);
+const AdminZonesPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.AdminZonesPage })),
+);
+const PlatformOrgsPage = lazy(() =>
+  import('./pages/AdminPages').then((m) => ({ default: m.PlatformOrgsPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,10 +64,20 @@ const queryClient = new QueryClient({
   },
 });
 
+function RouteFallback() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center p-6">
+      <div className="h-7 w-7 animate-spin rounded-full border-2 border-slate-300 border-t-[#0369A1]" />
+    </div>
+  );
+}
+
 function ShellRoute({ children }: { children: React.ReactNode }) {
   return (
     <RequireAuth>
-      <AppShell>{children}</AppShell>
+      <AppShell>
+        <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+      </AppShell>
     </RequireAuth>
   );
 }

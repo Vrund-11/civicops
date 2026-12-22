@@ -439,6 +439,7 @@ export function ReportNewPage() {
             <input
               ref={fileInputRef}
               type="file"
+              aria-label="Upload report photos"
               accept="image/jpeg,image/png,image/webp"
               multiple
               className="sr-only"

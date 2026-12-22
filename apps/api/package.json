@@ -11,7 +11,9 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "db:seed:perf": "tsx src/db/seed-perf.ts",
+    "db:explain": "tsx src/db/explain.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.787.0",
@@ -24,9 +26,9 @@
     "@fastify/multipart": "^9.0.3",
     "@fastify/rate-limit": "^10.2.2",
     "@fastify/swagger": "^9.4.2",
-    "@fastify/swagger-ui": "^5.2.2",
+    "@fastify/swagger-ui": "^6.1.5",
     "@node-rs/argon2": "^2.0.2",
-    "drizzle-orm": "^0.43.1",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.3.3",
     "fastify-type-provider-zod": "^4.0.2",
     "ioredis": "^5.6.1",

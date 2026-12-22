@@ -368,6 +368,7 @@ export function TaskDetailPage() {
             <input
               ref={cameraRef}
               type="file"
+              aria-label="Upload completion evidence photo"
               accept="image/jpeg,image/png,image/webp"
               capture="environment"
               className="sr-only"

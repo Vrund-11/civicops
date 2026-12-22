@@ -112,3 +112,7 @@ jobs:
             sleep 1
           done
           pnpm test:e2e || (echo "=== API LOG ===" && cat /tmp/api.log && echo "=== WORKER LOG ===" && cat /tmp/worker.log && echo "=== WEB LOG ===" && cat /tmp/web.log && exit 1)
+          PERF_SEED_REPORTS=5000 pnpm db:seed:perf
+          pnpm db:explain
+          docker run --rm --network host -v "$PWD/infra/k6:/scripts" grafana/k6 run --env BASE_URL=http://localhost:3000 --env DURATION=10s /scripts/smoke.js
+          docker run --rm --network host -v "$PWD/infra/k6:/scripts" grafana/k6 run --env BASE_URL=http://localhost:3000 /scripts/assign-contention.js

@@ -99,15 +99,23 @@ export function SseProvider({ children }: { children: ReactNode }) {
       for (const evtName of [
         'report.created',
         'report.triaged',
-        'report.updated',
+        'report.rejected',
+        'report.cancelled',
+        'report.in_progress',
+        'report.blocked',
+        'report.unblocked',
+        'report.resolved_pending_verification',
         'report.verified',
+        'report.verification_rejected',
         'report.reopened',
-        'report.merged',
+        'report.merged_into_canonical',
+        'report.duplicate_merged',
         'assignment.created',
-        'assignment.updated',
-        'notification.created',
-        'snapshot_required',
+        'assignment.accepted',
+        'assignment.reassignment_requested',
+        // Emitted via report_events replay on Last-Event-ID reconnect
         'sla.escalated',
+        'snapshot_required',
       ]) {
         source.addEventListener(evtName, handleDomainEvent);
       }

@@ -510,7 +510,7 @@ export function AdminUsersPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {members.map((m) => (
-                  <tr key={m.membershipId}>
+                  <tr key={m.id}>
                     <td className="px-4 py-3">
                       <p className="font-bold text-[#0F172A]">{m.fullName}</p>
                       <p className="text-xs text-slate-500">{m.email}</p>
@@ -926,7 +926,7 @@ export function AdminDlqPage() {
         size="lg"
       >
         <pre className="max-h-96 overflow-auto rounded-lg bg-[#0F172A] p-4 text-xs text-slate-100">
-          {JSON.stringify(inspectJob?.payloadJson ?? {}, null, 2)}
+          {JSON.stringify(inspectJob?.payload ?? inspectJob?.payloadJson ?? {}, null, 2)}
         </pre>
       </Modal>
     </div>

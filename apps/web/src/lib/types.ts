@@ -92,8 +92,9 @@ export interface Zone {
 }
 
 export interface WorkerSummary {
+  workerId: string;
   membershipId?: string;
-  userId: string;
+  userId?: string;
   fullName: string;
   email?: string;
   departmentId: string | null;
@@ -102,7 +103,8 @@ export interface WorkerSummary {
   homeZoneName?: string | null;
   skills: string[];
   maxActiveTasks: number;
-  activeTaskCount: number;
+  activeTasks: number;
+  activeTaskCount?: number;
   available: boolean;
   shiftNotes?: string | null;
 }
@@ -110,11 +112,13 @@ export interface WorkerSummary {
 export interface WorkerCandidate {
   workerId: string;
   fullName: string;
-  departmentId: string | null;
-  homeZoneId: string | null;
-  skills: string[];
-  maxActiveTasks: number;
-  available: boolean;
+  departmentId?: string | null;
+  homeZoneId?: string | null;
+  skills?: string[];
+  maxActiveTasks?: number;
+  available?: boolean;
+  meetsMinScore?: boolean;
+  lastAssignedAt?: string | null;
   score: ScoreBreakdown;
 }
 
@@ -138,6 +142,12 @@ export interface ReportSummary {
   locationText: string;
   canonicalReportId?: string | null;
   canonicalReportNumber?: string | null;
+  canonicalReport?: {
+    id: string;
+    reportNumber: string;
+    status: ReportStatus;
+    url: string;
+  } | null;
   isMerged?: boolean;
   dueAt: string | null;
   triagedAt?: string | null;
@@ -168,7 +178,7 @@ export interface ReportAttachment {
 export interface ActiveAssignment {
   id: string;
   reportId: string;
-  workerId: string;
+  workerId?: string;
   workerName?: string;
   assignedBy?: string;
   status: AssignmentStatus;
@@ -181,6 +191,20 @@ export interface ActiveAssignment {
   completedAt?: string | null;
   createdAt: string;
   report?: ReportSummary;
+}
+
+export interface AssignmentMineRow extends ActiveAssignment {
+  reportNumber?: string;
+  title?: string;
+  category?: ReportCategory;
+  priority?: ReportPriority;
+  safetyCritical?: boolean;
+  reportStatus?: ReportStatus;
+  reportVersion?: number;
+  locationText?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  dueAt?: string | null;
 }
 
 export interface AiSuggestion {
@@ -218,8 +242,8 @@ export interface ReportEvent {
 }
 
 export interface DuplicateCandidate {
-  id: string;
-  reportId?: string;
+  reportId: string;
+  id?: string;
   reportNumber: string;
   title: string;
   category: ReportCategory;
@@ -241,8 +265,9 @@ export interface ReportDetail extends ReportSummary {
 }
 
 export interface OrgMember {
+  id: string;
   userId: string;
-  membershipId: string;
+  membershipId?: string;
   email: string;
   fullName: string;
   role: OrgRole;
@@ -277,54 +302,70 @@ export interface NotificationPreferences {
 }
 
 export interface DashboardSummary {
+  generatedAt?: string;
   asOf?: string;
   cachedAt?: string;
-  openReports: number;
+  openCount?: number;
+  openReports?: number;
   totalReports?: number;
-  slaComplianceRate: number | null;
+  slaCompliancePct?: number | null;
+  slaComplianceRate?: number | null;
   avgTriageSeconds: number | null;
   avgResolveSeconds: number | null;
-  reopenRate: number | null;
+  reopenedRatePct?: number | null;
+  reopenRate?: number | null;
   duplicateCount: number;
-  byCategory: Array<{ category: ReportCategory; count: number }>;
-  byZone: Array<{ zoneId: string | null; zoneName: string; count: number }>;
+  openByCategory?: Array<{ category: ReportCategory; count: number }>;
+  byCategory?: Array<{ category: ReportCategory; count: number }>;
+  openByZone?: Array<{ zoneId: string | null; zoneName: string; count: number }>;
+  byZone?: Array<{ zoneId: string | null; zoneName: string; count: number }>;
   byStatus?: Array<{ status: ReportStatus; count: number }>;
   workerWorkload?: Array<{
     workerId: string;
     fullName: string;
     activeTasks: number;
     maxActiveTasks: number;
+    available?: boolean;
     completedTasks?: number;
     overdueTasks?: number;
   }>;
 }
 
 export interface DashboardSla {
+  generatedAt?: string;
   asOf?: string;
-  onTrack: number;
-  atRisk: number;
-  overdue: number;
+  onTrack?: number;
+  atRisk?: number;
+  overdue?: number;
   byDepartment?: Array<{
     departmentId: string | null;
     departmentName: string;
-    onTrack: number;
-    atRisk: number;
-    overdue: number;
+    onTrackCount?: number;
+    atRiskCount?: number;
+    overdueCount?: number;
+    onTrack?: number;
+    atRisk?: number;
+    overdue?: number;
   }>;
   byPriority?: Array<{
     priority: ReportPriority;
-    onTrack: number;
-    atRisk: number;
-    overdue: number;
+    onTrackCount?: number;
+    atRiskCount?: number;
+    overdueCount?: number;
+    onTrack?: number;
+    atRisk?: number;
+    overdue?: number;
   }>;
 }
 
 export interface DailySummary {
   date?: string;
+  metricDate?: string;
   generatedAt?: string;
-  source?: 'ollama' | 'sql_template' | 'keyword_rules';
+  source?: 'ollama' | 'sql_template' | 'deterministic_sql_template' | 'keyword_rules';
   modelName?: string;
   summary: string;
+  bullets?: string[];
   highlights?: string[];
   metrics?: Record<string, number | string>;
 }
@@ -335,7 +376,8 @@ export interface DlqJob {
   jobId: string;
   jobName: string;
   organisationId: string | null;
-  payloadJson: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+  payloadJson?: Record<string, unknown>;
   errorMessage: string;
   attemptsMade: number;
   status: 'open' | 'replayed' | 'discarded';

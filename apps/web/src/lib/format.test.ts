@@ -64,6 +64,8 @@ describe('format helpers', () => {
     expect(safeHttpUrl('/api/v1/reports/1/attachments/2')).toBe('/api/v1/reports/1/attachments/2');
     expect(safeHttpUrl('javascript:alert(1)')).toBeNull();
     expect(safeHttpUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+    expect(safeHttpUrl('//evil.example')).toBeNull();
+    expect(safeHttpUrl('//evil.example/phish')).toBeNull();
   });
 
   it('formats durations, bytes, percentages, and OSM URLs', () => {

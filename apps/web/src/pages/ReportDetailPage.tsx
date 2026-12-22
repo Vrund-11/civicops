@@ -133,10 +133,14 @@ export function ReportDetailPage() {
     queryKey: ['report', reportId, 'duplicates'],
     enabled: Boolean(reportId) && staff,
     queryFn: async () => {
-      const res = await api.get<DuplicateCandidate[] | { data: DuplicateCandidate[] }>(
-        `/reports/${reportId}/duplicates`,
-      );
-      return Array.isArray(res) ? res : res.data;
+      const res = await api.get<
+        | DuplicateCandidate[]
+        | { candidates: DuplicateCandidate[] }
+        | { data: DuplicateCandidate[] }
+      >(`/reports/${reportId}/duplicates`);
+      if (Array.isArray(res)) return res;
+      if ('candidates' in res) return res.candidates;
+      return res.data;
     },
   });
 
@@ -433,7 +437,9 @@ export function ReportDetailPage() {
             <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
             <p>
               This report was merged as a duplicate into{' '}
-              <strong className="tabular-nums">{report.canonicalReportNumber ?? 'active report'}</strong>.
+              <strong className="tabular-nums">
+                {report.canonicalReport?.reportNumber ?? report.canonicalReportNumber ?? 'active report'}
+              </strong>.
             </p>
           </div>
           <Link
@@ -816,7 +822,7 @@ export function ReportDetailPage() {
                 <ul className="space-y-2">
                   {duplicates.map((d) => (
                     <li
-                      key={d.id}
+                      key={d.reportId ?? d.id}
                       className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -980,7 +986,7 @@ export function ReportDetailPage() {
                       <div>
                         <p className="text-sm font-bold text-[#0F172A]">{c.fullName}</p>
                         <p className="tabular-nums text-xs text-slate-500">
-                          {s.activeTasksAtAssign}/{c.maxActiveTasks} active tasks
+                          {s.activeTasksAtAssign ?? '—'}/{c.maxActiveTasks ?? '—'} active tasks
                           {s.distanceKm !== null ? ` · ${s.distanceKm.toFixed(1)} km away` : ''}
                         </p>
                       </div>

@@ -189,7 +189,7 @@ export function formatSlaCountdown(
 
 export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  if (raw.startsWith('/')) return raw;
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {

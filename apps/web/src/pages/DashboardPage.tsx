@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { computeSlaTotals } from '../lib/normalize';
 import { useWorkers } from '../lib/queries';
 import type { DailySummary, DashboardSla, DashboardSummary } from '../lib/types';
 import {
@@ -74,14 +75,27 @@ export function DashboardPage() {
 
   const summary = summaryQuery.data;
   const sla = slaQuery.data;
-  const asOf = summary?.asOf ?? summary?.cachedAt ?? sla?.asOf;
+  const slaTotals = sla ? computeSlaTotals(sla) : null;
+  const asOf =
+    summary?.generatedAt ??
+    summary?.asOf ??
+    summary?.cachedAt ??
+    sla?.generatedAt ??
+    sla?.asOf;
 
-  const categoryData = (summary?.byCategory ?? []).map((item) => ({
+  const formatPct = (pct: number | null | undefined, fallbackRate?: number | null) => {
+    if (pct !== null && pct !== undefined && Number.isFinite(pct)) {
+      return `${pct.toFixed(pct % 1 === 0 ? 0 : 1)}%`;
+    }
+    return formatPercent(fallbackRate);
+  };
+
+  const categoryData = (summary?.openByCategory ?? summary?.byCategory ?? []).map((item) => ({
     name: formatCategory(item.category),
     count: item.count,
   }));
 
-  const zoneData = (summary?.byZone ?? []).map((item) => ({
+  const zoneData = (summary?.openByZone ?? summary?.byZone ?? []).map((item) => ({
     name: item.zoneName || 'Unassigned',
     count: item.count,
   }));
@@ -89,11 +103,13 @@ export function DashboardPage() {
   const workloadRows =
     summary?.workerWorkload ??
     (workersQuery.data ?? []).map((w) => ({
-      workerId: w.userId,
+      workerId: w.workerId,
       fullName: w.fullName,
-      activeTasks: w.activeTaskCount,
+      activeTasks: w.activeTasks,
       maxActiveTasks: w.maxActiveTasks,
     }));
+
+  const dailyItems = dailyQuery.data?.bullets ?? dailyQuery.data?.highlights ?? [];
 
   const refreshAll = () => {
     void summaryQuery.refetch();
@@ -136,17 +152,17 @@ export function DashboardPage() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
-          <KpiCard label="Open Reports" value={String(summary?.openReports ?? 0)} />
-          <KpiCard label="SLA Compliance" value={formatPercent(summary?.slaComplianceRate)} />
+          <KpiCard label="Open Reports" value={String(summary?.openCount ?? summary?.openReports ?? 0)} />
+          <KpiCard label="SLA Compliance" value={formatPct(summary?.slaCompliancePct, summary?.slaComplianceRate)} />
           <KpiCard label="Avg Triage" value={formatDurationSeconds(summary?.avgTriageSeconds)} />
           <KpiCard label="Avg Resolution" value={formatDurationSeconds(summary?.avgResolveSeconds)} />
-          <KpiCard label="Reopen Rate" value={formatPercent(summary?.reopenRate)} />
+          <KpiCard label="Reopen Rate" value={formatPct(summary?.reopenedRatePct, summary?.reopenRate)} />
           <KpiCard label="Duplicates" value={String(summary?.duplicateCount ?? 0)} />
         </div>
       )}
 
       {/* SLA Health Strip */}
-      {sla && (
+      {slaTotals && (
         <div className="grid gap-3 sm:grid-cols-3">
           <Card className="flex items-center justify-between border-emerald-200 bg-emerald-50/70 p-4">
             <div className="flex items-center gap-3">
@@ -158,7 +174,7 @@ export function DashboardPage() {
                 <p className="text-xs text-emerald-800">&gt; 4h remaining</p>
               </div>
             </div>
-            <span className="tabular-nums text-3xl font-bold text-emerald-950">{sla.onTrack}</span>
+            <span className="tabular-nums text-3xl font-bold text-emerald-950">{slaTotals.onTrack}</span>
           </Card>
 
           <Card className="flex items-center justify-between border-amber-300 bg-amber-50/70 p-4">
@@ -171,7 +187,7 @@ export function DashboardPage() {
                 <p className="text-xs text-amber-900">Needs attention</p>
               </div>
             </div>
-            <span className="tabular-nums text-3xl font-bold text-amber-950">{sla.atRisk}</span>
+            <span className="tabular-nums text-3xl font-bold text-amber-950">{slaTotals.atRisk}</span>
           </Card>
 
           <Card className="flex items-center justify-between border-rose-300 bg-rose-50/70 p-4">
@@ -184,7 +200,7 @@ export function DashboardPage() {
                 <p className="text-xs text-rose-900">Past SLA deadline</p>
               </div>
             </div>
-            <span className="tabular-nums text-3xl font-bold text-rose-950">{sla.overdue}</span>
+            <span className="tabular-nums text-3xl font-bold text-rose-950">{slaTotals.overdue}</span>
           </Card>
         </div>
       )}
@@ -317,9 +333,9 @@ export function DashboardPage() {
                 <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
                   {dailyQuery.data?.summary}
                 </p>
-                {dailyQuery.data?.highlights && dailyQuery.data.highlights.length > 0 && (
+                {dailyItems.length > 0 && (
                   <ul className="list-disc space-y-1 pl-4 text-xs text-slate-600">
-                    {dailyQuery.data.highlights.map((h, i) => (
+                    {dailyItems.map((h, i) => (
                       <li key={i}>{h}</li>
                     ))}
                   </ul>

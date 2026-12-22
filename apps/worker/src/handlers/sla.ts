@@ -107,6 +107,7 @@ export async function handleSlaEscalationJob(
             dueAt: report.due_at.toISOString(),
             departmentId: report.department_id,
             isInternal: true,
+            publishSse: true,
             recipientUserIds,
           }),
         ],

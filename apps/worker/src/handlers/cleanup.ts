@@ -7,6 +7,7 @@ export interface CleanupResult {
   deletedRefreshSessions: number;
   deletedNotifications: number;
   deletedDlqJobs: number;
+  deletedOutboxEvents: number;
 }
 
 export async function handleCleanupJob(pool: Pool, logger: Logger): Promise<CleanupResult> {
@@ -45,12 +46,20 @@ export async function handleCleanupJob(pool: Pool, logger: Logger): Promise<Clea
        AND failed_at < now() - interval '90 days'`,
   );
 
+  // 6. Delete published outbox_events older than 7 days
+  const outboxRes = await pool.query(
+    `DELETE FROM outbox_events
+     WHERE status = 'published'
+       AND processed_at < now() - interval '7 days'`,
+  );
+
   const result: CleanupResult = {
     expiredAttachments: attachRes.rowCount ?? 0,
     deletedIdempotencyKeys: idemRes.rowCount ?? 0,
     deletedRefreshSessions: sessRes.rowCount ?? 0,
     deletedNotifications: notifRes.rowCount ?? 0,
     deletedDlqJobs: dlqRes.rowCount ?? 0,
+    deletedOutboxEvents: outboxRes.rowCount ?? 0,
   };
 
   logger.info(result, 'retention cleanup completed');

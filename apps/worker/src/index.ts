@@ -151,6 +151,7 @@ const workers: Worker[] = [
         pool,
         transporter,
         smtpFrom: env.SMTP_FROM,
+        appOrigin: env.APP_ORIGIN,
         logger,
       });
     },

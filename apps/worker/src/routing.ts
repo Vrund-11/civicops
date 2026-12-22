@@ -39,8 +39,62 @@ export const EVENT_QUEUE_MAP: Readonly<Record<string, readonly QueueName[]>> = {
   'invitation.created': [QUEUES.NOTIFICATIONS],
 };
 
+const VALID_QUEUE_NAMES = new Set<string>(Object.values(QUEUES));
+
+export function isQueueName(value: unknown): value is QueueName {
+  return typeof value === 'string' && VALID_QUEUE_NAMES.has(value);
+}
+
 export function resolveQueuesForEvent(eventType: string): readonly QueueName[] {
   return EVENT_QUEUE_MAP[eventType] ?? [];
+}
+
+export interface ReplayDispatch {
+  targetQueues: readonly QueueName[];
+  jobName: string;
+  jobData: Record<string, unknown>;
+}
+
+const REPLAY_ENVELOPE_KEYS = new Set([
+  'dlqId',
+  'originalQueue',
+  'originalJobId',
+  'originalJobName',
+  'targetQueue',
+  'replayedBy',
+  'publishSse',
+]);
+
+export function resolveReplayDispatch(row: OutboxRow): ReplayDispatch {
+  const payload = row.payload_json ?? {};
+  const jobName =
+    typeof payload.originalJobName === 'string' && payload.originalJobName.length > 0
+      ? payload.originalJobName
+      : row.event_type;
+
+  const rawQueue = payload.targetQueue ?? payload.originalQueue;
+  const targetQueues = isQueueName(rawQueue) ? [rawQueue] : resolveQueuesForEvent(jobName);
+
+  let jobData: Record<string, unknown>;
+  if (payload.payload && typeof payload.payload === 'object' && !Array.isArray(payload.payload)) {
+    jobData = payload.payload as Record<string, unknown>;
+  } else {
+    jobData = {};
+    for (const [key, value] of Object.entries(payload)) {
+      if (!REPLAY_ENVELOPE_KEYS.has(key)) {
+        jobData[key] = value;
+      }
+    }
+  }
+
+  return { targetQueues, jobName, jobData };
+}
+
+export function shouldPublishSse(row: OutboxRow): boolean {
+  if (row.aggregate_type === 'dlq_replay' || row.event_type === 'invitation.created') {
+    return false;
+  }
+  return row.payload_json?.publishSse === true;
 }
 
 export function getSseChannel(organisationId: string): string {
@@ -68,7 +122,7 @@ export function buildSsePayload(row: OutboxRow): MinimalSseMessage {
         ? payload.reportId
         : null;
   const status = typeof payload.status === 'string' ? payload.status : undefined;
-  const isInternal = payload.isInternal === true;
+  const isInternal = reportId === null || payload.isInternal !== false;
   const createdAt =
     row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString();
 

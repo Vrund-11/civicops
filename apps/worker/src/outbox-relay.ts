@@ -9,6 +9,8 @@ import {
   formatDlqError,
   getSseChannel,
   resolveQueuesForEvent,
+  resolveReplayDispatch,
+  shouldPublishSse,
   type OutboxRow,
   type QueueName,
 } from './routing.js';
@@ -174,6 +176,17 @@ export class OutboxRelay {
   }
 
   private async dispatchRow(row: OutboxRow): Promise<void> {
+    if (row.aggregate_type === 'dlq_replay') {
+      const replay = resolveReplayDispatch(row);
+      for (const queueName of replay.targetQueues) {
+        const queue = this.opts.queues[queueName];
+        await queue.add(replay.jobName, replay.jobData, {
+          jobId: row.id,
+        });
+      }
+      return;
+    }
+
     const targetQueues = resolveQueuesForEvent(row.event_type);
     const payload = row.payload_json ?? {};
     const reportId =
@@ -200,11 +213,12 @@ export class OutboxRelay {
       });
     }
 
-    // Minimal SSE event fan-out via Redis Pub/Sub
-    const sseMessage = buildSsePayload(row);
-    await this.opts.redisPub.publish(
-      getSseChannel(row.organisation_id),
-      JSON.stringify(sseMessage),
-    );
+    if (shouldPublishSse(row)) {
+      const sseMessage = buildSsePayload(row);
+      await this.opts.redisPub.publish(
+        getSseChannel(row.organisation_id),
+        JSON.stringify(sseMessage),
+      );
+    }
   }
 }

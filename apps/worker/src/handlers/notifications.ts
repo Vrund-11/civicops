@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { UnrecoverableError } from 'bullmq';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
@@ -74,6 +75,7 @@ export interface NotificationDeps {
   pool: Pool;
   transporter: Transporter;
   smtpFrom: string;
+  appOrigin?: string;
   logger: Logger;
 }
 
@@ -90,7 +92,10 @@ interface NotificationStateRow {
   delivery_status: string;
 }
 
-function buildCopy(job: NotificationJobPayload): { title: string; body: string } {
+export function buildCopy(
+  job: NotificationJobPayload,
+  appOrigin = 'http://localhost:5173',
+): { title: string; body: string } {
   const reportNumber =
     typeof job.payload?.reportNumber === 'string' ? job.payload.reportNumber : undefined;
   const label = reportNumber ? `Report ${reportNumber}` : 'CivicOps Report';
@@ -110,15 +115,45 @@ function buildCopy(job: NotificationJobPayload): { title: string; body: string }
         title: job.title ?? `${label} triaged`,
         body: job.body ?? `${label} has been triaged and prioritized.`,
       };
+    case 'report.rejected':
+      return {
+        title: job.title ?? `${label} rejected`,
+        body: job.body ?? `${label} was rejected during triage.`,
+      };
+    case 'report.cancelled':
+      return {
+        title: job.title ?? `${label} cancelled`,
+        body: job.body ?? `${label} has been cancelled.`,
+      };
     case 'assignment.created':
       return {
         title: job.title ?? `Assigned: ${label}`,
         body: job.body ?? `You have been assigned to handle ${label}.`,
       };
+    case 'assignment.accepted':
+      return {
+        title: job.title ?? `Assignment accepted: ${label}`,
+        body: job.body ?? `The assigned worker has accepted ${label}.`,
+      };
+    case 'assignment.reassignment_requested':
+      return {
+        title: job.title ?? `Reassignment requested: ${label}`,
+        body: job.body ?? `The assigned worker requested reassignment for ${label}.`,
+      };
     case 'report.in_progress':
       return {
         title: job.title ?? `${label} in progress`,
         body: job.body ?? `Work has started on ${label}.`,
+      };
+    case 'report.blocked':
+      return {
+        title: job.title ?? `${label} blocked`,
+        body: job.body ?? `Work on ${label} is currently blocked and needs supervisor review.`,
+      };
+    case 'report.unblocked':
+      return {
+        title: job.title ?? `${label} unblocked`,
+        body: job.body ?? `${label} has been unblocked and work can resume.`,
       };
     case 'report.resolved_pending_verification':
       return {
@@ -129,6 +164,13 @@ function buildCopy(job: NotificationJobPayload): { title: string; body: string }
       return {
         title: job.title ?? `${label} verified`,
         body: job.body ?? `${label} has been verified complete.`,
+      };
+    case 'report.verification_rejected':
+      return {
+        title: job.title ?? `Verification rejected: ${label}`,
+        body:
+          job.body ??
+          `Verification for ${label} was rejected. Please review the feedback and re-work.`,
       };
     case 'report.reopened':
       return {
@@ -145,6 +187,20 @@ function buildCopy(job: NotificationJobPayload): { title: string; body: string }
         title: job.title ?? `${label} merged`,
         body: job.body ?? `${label} was merged into a canonical report.`,
       };
+    case 'invitation.created': {
+      const role = typeof job.payload?.role === 'string' ? job.payload.role : 'member';
+      const token = typeof job.payload?.token === 'string' ? job.payload.token : undefined;
+      const origin = appOrigin.replace(/\/+$/, '');
+      const inviteLink = token ? `${origin}/invite/${encodeURIComponent(token)}` : undefined;
+      return {
+        title: job.title ?? 'You have been invited to CivicOps',
+        body:
+          job.body ??
+          (inviteLink
+            ? `You have been invited to join CivicOps as ${role}. Accept your invitation: ${inviteLink}`
+            : `You have been invited to join CivicOps as ${role}.`),
+      };
+    }
     default:
       return {
         title: job.title ?? `${label} updated`,
@@ -153,7 +209,7 @@ function buildCopy(job: NotificationJobPayload): { title: string; body: string }
   }
 }
 
-async function resolveRecipients(pool: Pool, job: NotificationJobPayload): Promise<string[]> {
+export async function resolveRecipients(pool: Pool, job: NotificationJobPayload): Promise<string[]> {
   const explicit = new Set<string>();
   if (Array.isArray(job.recipientUserIds)) {
     for (const id of job.recipientUserIds) {
@@ -168,7 +224,11 @@ async function resolveRecipients(pool: Pool, job: NotificationJobPayload): Promi
       if (typeof id === 'string' && id.length > 0) explicit.add(id);
     }
   }
-  if (typeof job.payload?.workerId === 'string' && job.eventType === 'assignment.created') {
+  if (
+    typeof job.payload?.workerId === 'string' &&
+    job.payload.workerId.length > 0 &&
+    (job.eventType === 'assignment.created' || job.eventType === 'report.verification_rejected')
+  ) {
     explicit.add(job.payload.workerId);
   }
   if (explicit.size > 0) {
@@ -188,7 +248,16 @@ async function resolveRecipients(pool: Pool, job: NotificationJobPayload): Promi
   const report = repRes.rows[0];
   if (!report) return [];
 
-  if (job.eventType === 'sla.escalated') {
+  const staffEvents = new Set([
+    'sla.escalated',
+    'report.created',
+    'assignment.reassignment_requested',
+    'report.blocked',
+    'report.unblocked',
+    'assignment.accepted',
+  ]);
+
+  if (staffEvents.has(job.eventType)) {
     const staffRes = await pool.query<{ user_id: string }>(
       `SELECT m.user_id
        FROM memberships m
@@ -200,6 +269,18 @@ async function resolveRecipients(pool: Pool, job: NotificationJobPayload): Promi
       [job.organisationId, report.department_id],
     );
     for (const row of staffRes.rows) explicit.add(row.user_id);
+  } else if (job.eventType === 'report.verification_rejected') {
+    const assignRes = await pool.query<{ worker_id: string }>(
+      `SELECT worker_id
+       FROM assignments
+       WHERE report_id = $1 AND organisation_id = $2
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [reportId, job.organisationId],
+    );
+    if (assignRes.rows[0]?.worker_id) {
+      explicit.add(assignRes.rows[0].worker_id);
+    }
   } else if (job.eventType === 'report.resolved_pending_verification') {
     const supRes = await pool.query<{ user_id: string }>(
       `SELECT m.user_id
@@ -223,6 +304,28 @@ export async function handleNotificationJob(
   job: NotificationJobPayload,
   deps: NotificationDeps,
 ): Promise<{ processed: number; emailsSent: number; skippedPref: number }> {
+  if (job.eventType === 'invitation.created') {
+    const email = typeof job.payload?.email === 'string' ? job.payload.email.trim() : '';
+    const token = typeof job.payload?.token === 'string' ? job.payload.token.trim() : '';
+    if (!email || !token) {
+      throw new UnrecoverableError(
+        'Malformed invitation.created payload: missing email or token',
+      );
+    }
+    const copy = buildCopy(job, deps.appOrigin);
+    await deps.transporter.sendMail({
+      from: deps.smtpFrom,
+      to: email,
+      subject: copy.title,
+      text: copy.body,
+    });
+    deps.logger.info(
+      { outboxId: job.outboxId, organisationId: job.organisationId },
+      'invitation email dispatched',
+    );
+    return { processed: 1, emailsSent: 1, skippedPref: 0 };
+  }
+
   const recipientIds = await resolveRecipients(deps.pool, job);
   if (recipientIds.length === 0) {
     deps.logger.debug(
@@ -234,13 +337,18 @@ export async function handleNotificationJob(
 
   const reportId =
     job.reportId ?? (job.aggregateType === 'report' ? job.aggregateId : null) ?? null;
-  const copy = buildCopy(job);
+  const copy = buildCopy(job, deps.appOrigin);
   const payloadJson = JSON.stringify(job.payload ?? {});
 
   const userRes = await deps.pool.query<UserPrefRow>(
     `SELECT u.id AS user_id, u.email,
             p.in_app_enabled, p.email_enabled, p.event_types_json
      FROM users u
+     INNER JOIN memberships m
+       ON m.user_id = u.id
+      AND m.organisation_id = $1
+      AND m.status = 'active'
+      AND m.deleted_at IS NULL
      LEFT JOIN user_notification_preferences p
        ON p.organisation_id = $1 AND p.user_id = u.id
      WHERE u.id = ANY($2::uuid[]) AND u.deleted_at IS NULL`,

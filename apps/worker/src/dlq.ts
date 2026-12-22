@@ -22,6 +22,43 @@ export function extractOrganisationId(payload: unknown): string | null {
   return typeof candidate === 'string' && UUID_RE.test(candidate) ? candidate : null;
 }
 
+const SENSITIVE_KEYS = new Set([
+  'token',
+  'invitetoken',
+  'refreshtoken',
+  'accesstoken',
+  'password',
+  'passwordhash',
+  'password_hash',
+  'secret',
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'dsn',
+]);
+
+export function redactSensitivePayload(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return '[Circular]';
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitivePayload(item, seen));
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = SENSITIVE_KEYS.has(key.toLowerCase())
+      ? '[REDACTED]'
+      : redactSensitivePayload(entry, seen);
+  }
+  return out;
+}
+
 export async function persistDeadLetterJob(
   pool: Pool,
   logger: Logger,
@@ -29,8 +66,9 @@ export async function persistDeadLetterJob(
 ): Promise<string> {
   const id = randomUUID();
   const errorMessage = formatDlqError(entry.error);
-  const safePayload =
+  const rawPayload =
     entry.payload && typeof entry.payload === 'object' ? entry.payload : { raw: entry.payload };
+  const safePayload = redactSensitivePayload(rawPayload);
   const attemptsMade = Math.max(0, Math.min(32767, Math.trunc(entry.attemptsMade)));
 
   await pool.query(

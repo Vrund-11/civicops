@@ -263,6 +263,9 @@ importers:
         specifier: ^3.24.4
         version: 3.25.76
     devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       '@types/pg':
         specifier: ^8.11.14
         version: 8.23.1
@@ -278,6 +281,12 @@ importers:
       tsx:
         specifier: ^4.19.4
         version: 4.23.16
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.16)(yaml@2.9.1)
 
   apps/web:
     dependencies:
@@ -324,6 +333,9 @@ importers:
       '@types/leaflet':
         specifier: ^1.9.17
         version: 1.9.23
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       '@types/react':
         specifier: ^19.1.2
         version: 19.3.4
@@ -336,9 +348,15 @@ importers:
       tailwindcss:
         specifier: ^4.1.6
         version: 4.3.5
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
       vite:
         specifier: ^6.3.5
         version: 6.4.6(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.16)(yaml@2.9.1)
 
   apps/worker:
     dependencies:
@@ -370,6 +388,9 @@ importers:
         specifier: ^3.24.4
         version: 3.25.76
     devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
       '@types/nodemailer':
         specifier: ^6.4.17
         version: 6.4.24
@@ -379,18 +400,44 @@ importers:
       tsx:
         specifier: ^4.19.4
         version: 4.23.16
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.16)(yaml@2.9.1)
 
   packages/config:
     dependencies:
       zod:
         specifier: ^3.24.4
         version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.16)(yaml@2.9.1)
 
   packages/contracts:
     dependencies:
       zod:
         specifier: ^3.24.4
         version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.16)(yaml@2.9.1)
 
   packages/ui:
     dependencies:
@@ -400,6 +447,13 @@ importers:
       tailwind-merge:
         specifier: ^3.2.0
         version: 3.7.3
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
 packages:
 

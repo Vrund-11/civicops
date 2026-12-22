@@ -20,5 +20,9 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "tailwind-merge": "^3.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
   }
 }

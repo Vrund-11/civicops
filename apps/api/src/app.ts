@@ -112,17 +112,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(cookie);
 
   const redisOnline = await pingRedis(redis, 500);
+  const rateLimitNamespace =
+    env.NODE_ENV === 'test' ? `civicops:rl:${randomUUID()}:` : 'civicops:rl:';
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX_GLOBAL,
     timeWindow: '1 minute',
-    ...(redisOnline ? { redis, nameSpace: 'civicops:rl:', skipOnError: true } : {}),
-    errorResponseBuilder: (req, context) => ({
-      error: {
-        code: ERROR_CODES.RATE_LIMITED,
-        message: `Rate limit exceeded. Retry in ${context.after}.`,
-      },
-      requestId: req.id,
-    }),
+    ...(redisOnline ? { redis, nameSpace: rateLimitNamespace, skipOnError: true } : {}),
+    errorResponseBuilder: (_req, context) =>
+      new AppError(
+        context.statusCode,
+        ERROR_CODES.RATE_LIMITED,
+        `Rate limit exceeded. Retry in ${context.after}.`,
+      ),
   });
 
   await app.register(multipart, {

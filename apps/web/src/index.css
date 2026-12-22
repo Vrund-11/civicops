@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+@import '@civicops/ui/tokens.css';
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}

@@ -42,9 +42,9 @@ export function Button({
   };
 
   const sizes: Record<NonNullable<ButtonProps['size']>, string> = {
-    sm: 'min-h-[36px] px-3 text-xs font-bold gap-1.5',
-    md: 'min-h-[44px] px-4 text-sm font-bold gap-2',
-    lg: 'min-h-[48px] px-6 text-base font-bold gap-2.5',
+    sm: 'min-h-[36px] px-3 py-1.5 text-xs font-bold gap-1.5',
+    md: 'min-h-[44px] px-4 py-2 text-sm font-bold gap-2',
+    lg: 'min-h-[48px] px-6 py-2.5 text-base font-bold gap-2.5 leading-snug',
   };
 
   return (

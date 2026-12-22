@@ -15,11 +15,10 @@ import {
   presignAttachmentSchema,
 } from '@civicops/contracts';
 import {
-  assignments,
   reportAttachments,
   reports,
 } from '../../db/schema/index.js';
-import { getOrgSettings } from '../../lib/audit.js';
+import { getOrgSettings, isWorkerAssignedToReport } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { canActorViewReport, isStaffActor } from '../../lib/projection.js';
 import {
@@ -46,26 +45,6 @@ function createPublicS3Client(env: ModuleDeps['env'], internal: S3Client): S3Cli
   });
 }
 
-async function isAssignedWorker(
-  db: ModuleDeps['db'],
-  orgId: string,
-  reportId: string,
-  workerId: string,
-): Promise<boolean> {
-  const rows = await db
-    .select({ id: assignments.id })
-    .from(assignments)
-    .where(
-      and(
-        eq(assignments.organisationId, orgId),
-        eq(assignments.reportId, reportId),
-        eq(assignments.workerId, workerId),
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
-}
-
 async function assertCanUploadToReport(
   db: ModuleDeps['db'],
   actor: AuthActor,
@@ -89,7 +68,7 @@ async function assertCanUploadToReport(
     return report;
   }
   if (actor.role === 'worker') {
-    const assigned = await isAssignedWorker(db, orgId, reportId, actor.userId);
+    const assigned = await isWorkerAssignedToReport(db, orgId, reportId, actor.userId);
     if (assigned) return report;
   }
   throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Not authorized to upload attachments to this report.');
@@ -437,7 +416,9 @@ export async function registerAttachmentRoutes(
       }
 
       const assigned =
-        actor.role === 'worker' ? await isAssignedWorker(db, orgId, reportId, actor.userId) : false;
+        actor.role === 'worker'
+          ? await isWorkerAssignedToReport(db, orgId, reportId, actor.userId)
+          : false;
       const settings = actor.role === 'citizen' ? await getOrgSettings(db, orgId) : null;
       if (
         !canActorViewReport(report, actor, {

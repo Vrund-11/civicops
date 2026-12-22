@@ -10,7 +10,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { CATEGORY_VALUES, type ReportCategory } from '@civicops/contracts';
-import { api, newIdempotencyKey } from '../lib/api';
+import { api, newIdempotencyKey, uploadReportAttachment } from '../lib/api';
 import { cn, formatBytes, formatCategory, sha256FileHex } from '../lib/format';
 import type { PendingUpload, ReportSummary } from '../lib/types';
 import { CategoryIcon } from '../components/badges';
@@ -25,46 +25,6 @@ import {
   Textarea,
   useToast,
 } from '../components/ui';
-
-async function uploadReportAttachment(
-  reportId: string,
-  item: PendingUpload,
-): Promise<{ id: string }> {
-  const checksum = item.checksumSha256 ?? (await sha256FileHex(item.file));
-
-  try {
-    const presign = await api.post<{
-      attachmentId: string;
-      uploadUrl: string;
-    }>(`/reports/${reportId}/attachments/presign`, {
-      filename: item.file.name,
-      mimeType: item.file.type,
-      sizeBytes: item.file.size,
-      checksumSha256: checksum,
-      evidenceStage: item.evidenceStage,
-    });
-
-    const putRes = await fetch(presign.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': item.file.type },
-      body: item.file,
-    });
-    if (!putRes.ok) {
-      throw new Error('Presigned upload rejected');
-    }
-
-    await api.post(`/reports/${reportId}/attachments/${presign.attachmentId}/complete`, {
-      checksumSha256: checksum,
-    });
-    return { id: presign.attachmentId };
-  } catch {
-    // Fallback to direct multipart upload
-    const fd = new FormData();
-    fd.append('file', item.file);
-    fd.append('evidenceStage', item.evidenceStage);
-    return api.uploadMultipart<{ id: string }>(`/reports/${reportId}/attachments`, fd);
-  }
-}
 
 export function ReportNewPage() {
   const navigate = useNavigate();
@@ -151,7 +111,12 @@ export function ReportNewPage() {
       prev.map((u) => (u.localId === item.localId ? { ...u, status: 'uploading', errorMessage: undefined } : u)),
     );
     try {
-      const res = await uploadReportAttachment(reportId, item);
+      const res = await uploadReportAttachment(
+        reportId,
+        item.file,
+        item.evidenceStage,
+        item.checksumSha256,
+      );
       setUploads((prev) =>
         prev.map((u) =>
           u.localId === item.localId ? { ...u, status: 'uploaded', attachmentId: res.id } : u,
@@ -207,7 +172,12 @@ export function ReportNewPage() {
           const item = nextUploads[i]!;
           if (item.status === 'uploaded') continue;
           try {
-            const res = await uploadReportAttachment(report.id, item);
+            const res = await uploadReportAttachment(
+              report.id,
+              item.file,
+              item.evidenceStage,
+              item.checksumSha256,
+            );
             nextUploads[i] = { ...item, status: 'uploaded', attachmentId: res.id };
           } catch (err) {
             failedCount += 1;

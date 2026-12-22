@@ -44,6 +44,7 @@ import {
   computeDueAt,
   enqueueOutbox,
   getOrgSettings,
+  isWorkerAssignedToReport,
   nextReportNumber,
   publishSseEventBestEffort,
 } from '../../lib/audit.js';
@@ -168,24 +169,46 @@ async function checkMergedSourceCitizenAccess(
   return rows.length > 0;
 }
 
-async function isWorkerAssignedToReport(
+async function assertCanViewReportRow(
   db: ModuleDeps['db'],
   orgId: string,
-  reportId: string,
-  workerId: string,
-): Promise<boolean> {
-  const rows = await db
-    .select({ id: assignments.id })
-    .from(assignments)
-    .where(
-      and(
-        eq(assignments.organisationId, orgId),
-        eq(assignments.reportId, reportId),
-        eq(assignments.workerId, workerId),
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
+  report: { id: string; organisationId: string; reporterId: string; status: string },
+  actor: AuthActor,
+): Promise<{
+  staff: boolean;
+  isAssignedWorker: boolean;
+  publicFeedEnabled: boolean;
+  mergedSourceCitizenViewingCanonical: boolean;
+}> {
+  const staff = isStaffActor(actor);
+  const isAssignedWorker =
+    actor.role === 'worker'
+      ? await isWorkerAssignedToReport(db, orgId, report.id, actor.userId)
+      : false;
+  const settings = actor.role === 'citizen' ? await getOrgSettings(db, orgId) : null;
+  const mergedSourceCitizenViewingCanonical =
+    actor.role === 'citizen' && report.reporterId !== actor.userId
+      ? await checkMergedSourceCitizenAccess(db, orgId, report.id, actor)
+      : false;
+
+  const publicFeedEnabled = Boolean(settings?.public_report_feed_enabled);
+  const publicFeedAllowedForReport =
+    publicFeedEnabled && (PUBLIC_FEED_STATUSES as readonly string[]).includes(report.status);
+  if (
+    !canActorViewReport(report, actor, {
+      isAssignedWorker,
+      publicFeedEnabled: publicFeedAllowedForReport,
+      allowMergedSourceLink: mergedSourceCitizenViewingCanonical,
+    })
+  ) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
+  }
+  return {
+    staff,
+    isAssignedWorker,
+    publicFeedEnabled,
+    mergedSourceCitizenViewingCanonical,
+  };
 }
 
 export async function registerReportRoutes(
@@ -309,7 +332,6 @@ export async function registerReportRoutes(
     const orgId = actor.orgId;
     const query = listReportsQuerySchema.parse(req.query);
     const cursor = parseTimeCursor(query.cursor);
-    const staff = isStaffActor(actor);
 
     let settings: OrgSettings | null = null;
     if (actor.role === 'citizen') {
@@ -437,10 +459,6 @@ export async function registerReportRoutes(
       )
       .filter((x): x is Record<string, unknown> => x !== null);
 
-    // For staff, expose reporterId without extra query; detail route includes full reporter object.
-    if (!staff) {
-      return reply.send({ data: projected, page: paged.page });
-    }
     return reply.send({ data: projected, page: paged.page });
   });
 
@@ -463,29 +481,12 @@ export async function registerReportRoutes(
       throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
     }
 
-    const staff = isStaffActor(actor);
-    const isAssignedWorker =
-      actor.role === 'worker'
-        ? await isWorkerAssignedToReport(db, orgId, reportId, actor.userId)
-        : false;
-    const settings = actor.role === 'citizen' ? await getOrgSettings(db, orgId) : null;
-    const mergedSourceCitizenViewingCanonical =
-      actor.role === 'citizen' && report.reporterId !== actor.userId
-        ? await checkMergedSourceCitizenAccess(db, orgId, reportId, actor)
-        : false;
-
-    const publicFeedAllowedForReport =
-      Boolean(settings?.public_report_feed_enabled) &&
-      (PUBLIC_FEED_STATUSES as readonly string[]).includes(report.status);
-    if (
-      !canActorViewReport(report, actor, {
-        isAssignedWorker,
-        publicFeedEnabled: publicFeedAllowedForReport,
-        allowMergedSourceLink: mergedSourceCitizenViewingCanonical,
-      })
-    ) {
-      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
-    }
+    const {
+      staff,
+      isAssignedWorker,
+      publicFeedEnabled,
+      mergedSourceCitizenViewingCanonical,
+    } = await assertCanViewReportRow(db, orgId, report, actor);
 
     if (follow === 'canonical' && report.canonicalReportId) {
       reply.header('Location', `/api/v1/reports/${report.canonicalReportId}`);
@@ -622,7 +623,7 @@ export async function registerReportRoutes(
       })),
       canonicalReport: canonicalRow,
       isAssignedWorker,
-      publicFeedEnabled: Boolean(settings?.public_report_feed_enabled),
+      publicFeedEnabled,
       mergedSourceCitizenViewingCanonical,
     });
 
@@ -1081,29 +1082,7 @@ export async function registerReportRoutes(
         throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
       }
 
-      const staff = isStaffActor(actor);
-      const isAssignedWorker =
-        actor.role === 'worker'
-          ? await isWorkerAssignedToReport(db, orgId, reportId, actor.userId)
-          : false;
-      const settings = actor.role === 'citizen' ? await getOrgSettings(db, orgId) : null;
-      const mergedSourceCitizenViewingCanonical =
-        actor.role === 'citizen' && report.reporterId !== actor.userId
-          ? await checkMergedSourceCitizenAccess(db, orgId, reportId, actor)
-          : false;
-
-      const publicFeedAllowedForReport =
-        Boolean(settings?.public_report_feed_enabled) &&
-        (PUBLIC_FEED_STATUSES as readonly string[]).includes(report.status);
-      if (
-        !canActorViewReport(report, actor, {
-          isAssignedWorker,
-          publicFeedEnabled: publicFeedAllowedForReport,
-          allowMergedSourceLink: mergedSourceCitizenViewingCanonical,
-        })
-      ) {
-        throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
-      }
+      const { staff } = await assertCanViewReportRow(db, orgId, report, actor);
 
       const conditions = [
         eq(reportEvents.organisationId, orgId),

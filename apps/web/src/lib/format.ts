@@ -1,5 +1,3 @@
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 import type {
   OrgRole,
   PlatformRole,
@@ -8,9 +6,7 @@ import type {
   ReportStatus,
 } from '@civicops/contracts';
 
-export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
-}
+export { cn } from '@civicops/ui';
 
 export function isStaffRole(role: OrgRole | null | undefined): boolean {
   return role === 'officer' || role === 'supervisor' || role === 'org_admin';
@@ -18,10 +14,6 @@ export function isStaffRole(role: OrgRole | null | undefined): boolean {
 
 export function isSupervisorOrAdmin(role: OrgRole | null | undefined): boolean {
   return role === 'supervisor' || role === 'org_admin';
-}
-
-export function isOrgAdmin(role: OrgRole | null | undefined): boolean {
-  return role === 'org_admin';
 }
 
 export function roleHomePath(

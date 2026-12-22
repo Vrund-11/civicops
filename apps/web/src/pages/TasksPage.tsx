@@ -12,7 +12,7 @@ import {
   PlayCircle,
   Wrench,
 } from 'lucide-react';
-import { api, isConflictError } from '../lib/api';
+import { api, isConflictError, uploadReportAttachment } from '../lib/api';
 import { normalizeAssignmentRow } from '../lib/normalize';
 import type { AssignmentMineRow } from '../lib/types';
 import {
@@ -20,7 +20,6 @@ import {
   formatCategory,
   formatRelativeTime,
   mapsUrlForCoords,
-  sha256FileHex,
 } from '../lib/format';
 import {
   CategoryIcon,
@@ -231,40 +230,7 @@ export function TaskDetailPage() {
     if (!file || !report) return;
     setUploadingPhoto(true);
     try {
-      let attachmentId: string;
-      try {
-        const checksum = await sha256FileHex(file);
-        const presign = await api.post<{ attachmentId: string; uploadUrl: string }>(
-          `/reports/${report.id}/attachments/presign`,
-          {
-            filename: file.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            checksumSha256: checksum,
-            evidenceStage: 'completion',
-          },
-        );
-        const putRes = await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': file.type },
-          body: file,
-        });
-        if (!putRes.ok) throw new Error('Presign PUT failed');
-        await api.post(`/reports/${report.id}/attachments/${presign.attachmentId}/complete`, {
-          checksumSha256: checksum,
-        });
-        attachmentId = presign.attachmentId;
-      } catch {
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('evidenceStage', 'completion');
-        const uploaded = await api.uploadMultipart<{ id: string }>(
-          `/reports/${report.id}/attachments`,
-          fd,
-        );
-        attachmentId = uploaded.id;
-      }
-
+      const { id: attachmentId } = await uploadReportAttachment(report.id, file, 'completion');
       setUploadedEvidence((prev) => [...prev, { id: attachmentId, name: file.name }]);
       push({ tone: 'success', title: 'Evidence uploaded', description: file.name });
     } catch (err) {

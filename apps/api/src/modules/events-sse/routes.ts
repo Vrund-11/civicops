@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, gt, gte, sql } from 'drizzle-orm';
 import { ERROR_CODES, type SseEventPayload } from '@civicops/contracts';
-import { assignments, reportEvents, reports } from '../../db/schema/index.js';
-import { sseChannelForOrg } from '../../lib/audit.js';
+import { reportEvents, reports } from '../../db/schema/index.js';
+import { isWorkerAssignedToReport, sseChannelForOrg } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { isStaffActor } from '../../lib/projection.js';
 import type { ModuleDeps } from '../../lib/context.js';
@@ -32,18 +32,7 @@ async function canActorReceiveEvent(
   }
 
   if (actor.role === 'worker') {
-    const [a] = await db
-      .select({ id: assignments.id })
-      .from(assignments)
-      .where(
-        and(
-          eq(assignments.organisationId, actor.orgId),
-          eq(assignments.reportId, ev.reportId),
-          eq(assignments.workerId, actor.userId),
-        ),
-      )
-      .limit(1);
-    return Boolean(a);
+    return isWorkerAssignedToReport(db, actor.orgId, ev.reportId, actor.userId);
   }
 
   return false;

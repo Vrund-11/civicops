@@ -103,23 +103,81 @@ describe('report visibility projection', () => {
     expect(events[0]!.actorId).toBeNull();
   });
 
-  it('redacts canonical description, attachments, and reporterId for cross-citizen merged viewer', () => {
+  it('redacts canonical description, attachments, activeAssignment, completionNotes, location, and metadata for cross-citizen merged viewer', () => {
     const out = projectReportForActor(
-      baseReport,
+      { ...baseReport, completionNotes: 'Fixed pole 14 wiring directly.' },
       { ...actorBase, userId: 'cit-other', role: 'citizen' },
       {
         mergedSourceCitizenViewingCanonical: true,
         reporter: { id: 'cit-1', fullName: 'Alice', email: 'a@x.com', phone: '555' },
+        activeAssignment: {
+          id: 'a-1',
+          workerId: 'w-1',
+          workerName: 'Bob Worker',
+          scoreSnapshot: { total: 88 },
+        },
         attachments: [{ id: 'att-1' }],
-        events: sampleEvents,
+        events: [
+          {
+            seq: 1,
+            id: 'e-1',
+            eventType: 'assignment.created',
+            fromStatus: 'triaged',
+            toStatus: 'assigned',
+            reason: null,
+            isInternal: false,
+            metadataJson: {
+              assignmentMode: 'auto',
+              workerId: 'w-1',
+              assignmentId: 'a-1',
+              scoreSnapshot: { total: 88 },
+              reportNumber: 'CIV-2026-000001',
+            },
+            actorId: 'off-1',
+            createdAt: new Date('2026-12-22T12:00:00.000Z'),
+          },
+          sampleEvents[1]!,
+        ],
       },
     );
     expect(out).not.toBeNull();
     expect(out!.reporterId).toBeNull();
     expect(out!.reporter).toBeUndefined();
+    expect(out!.activeAssignment).toBeUndefined();
+    expect(out!.completionNotes).toBeUndefined();
+    expect(out!.locationText).toBeUndefined();
+    expect(out!.latitude).toBeUndefined();
+    expect(out!.longitude).toBeUndefined();
+    expect(out!.zoneId).toBe('zone-1');
+    expect(out!.category).toBe('streetlight');
+    expect(out!.reportNumber).toBe('CIV-2026-000001');
     expect(out!.attachments).toEqual([]);
     expect(String(out!.description)).toContain('canonical report');
-    expect((out!.events as unknown[]).length).toBe(1);
+    const events = out!.events as Array<{ metadata: Record<string, unknown> }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.metadata).toEqual({
+      assignmentMode: 'auto',
+      reportNumber: 'CIV-2026-000001',
+    });
+  });
+
+  it('strips activeAssignment, completionNotes, and exact location on public feed for non-owner citizen', () => {
+    const out = projectReportForActor(
+      { ...baseReport, completionNotes: 'Internal crew fix note.' },
+      { ...actorBase, userId: 'cit-stranger', role: 'citizen' },
+      {
+        publicFeedEnabled: true,
+        activeAssignment: { id: 'a-1', workerId: 'w-1', workerName: 'Bob Worker' },
+      },
+    );
+    expect(out).not.toBeNull();
+    expect(out!.reporterId).toBeNull();
+    expect(out!.activeAssignment).toBeUndefined();
+    expect(out!.completionNotes).toBeUndefined();
+    expect(out!.locationText).toBeUndefined();
+    expect(out!.latitude).toBeUndefined();
+    expect(out!.longitude).toBeUndefined();
+    expect(out!.zoneId).toBe('zone-1');
   });
 
   it('exposes full fields, reporter, AI suggestions, and internal events to staff', () => {

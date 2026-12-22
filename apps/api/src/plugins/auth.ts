@@ -13,6 +13,7 @@ export interface AuthActor {
   zoneId: string | null;
   platformRole: PlatformRole;
   jti: string;
+  exp?: number;
 }
 
 declare module 'fastify' {
@@ -41,6 +42,7 @@ export function createAuthHooks(jwtSecret: string, appOrigin: string) {
       zoneId: payload.zoneId,
       platformRole: payload.platformRole,
       jti: payload.jti,
+      exp: payload.exp,
     };
   }
 

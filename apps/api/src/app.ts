@@ -39,10 +39,28 @@ export interface AppDeps {
 
 const REQUEST_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
+const REDACT_FIELDS = [
+  'password',
+  'passwordHash',
+  'token',
+  'tokenHash',
+  'refreshToken',
+  'inviteToken',
+  'secret',
+  'email',
+  'phone',
+  'fullName',
+  'DATABASE_URL',
+  'JWT_ACCESS_SECRET',
+  'S3_SECRET_KEY',
+  'SMTP_PASS',
+];
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { env, db, redis, s3 } = deps;
 
   const app = Fastify({
+    trustProxy: env.TRUST_PROXY,
     logger: {
       level: env.LOG_LEVEL,
       redact: {
@@ -50,16 +68,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           'req.headers.authorization',
           'req.headers.cookie',
           'res.headers["set-cookie"]',
-          '*.password',
-          '*.passwordHash',
-          '*.token',
-          '*.tokenHash',
-          '*.refreshToken',
-          '*.inviteToken',
-          '*.secret',
-          '*.email',
-          '*.phone',
-          '*.fullName',
+          ...REDACT_FIELDS,
+          ...REDACT_FIELDS.map((f) => `*.${f}`),
+          ...REDACT_FIELDS.map((f) => `*.*.${f}`),
         ],
         censor: '[REDACTED]',
       },
@@ -100,9 +111,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(cookie);
 
+  const redisOnline = await pingRedis(redis, 500);
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX_GLOBAL,
     timeWindow: '1 minute',
+    ...(redisOnline ? { redis, nameSpace: 'civicops:rl:', skipOnError: true } : {}),
     errorResponseBuilder: (req, context) => ({
       error: {
         code: ERROR_CODES.RATE_LIMITED,

@@ -206,7 +206,7 @@ async function performAtomicAssign(
         isNull(users.deletedAt),
       ),
     )
-    .for('share');
+    .for('update');
 
   if (!workerRow || workerRow.departmentId !== report.departmentId || !workerRow.available) {
     throw new AppError(
@@ -348,7 +348,7 @@ export async function registerAssignmentRoutes(
 
       const settings = await getOrgSettings(db, orgId);
       const pool = await loadScoringPool(db, orgId, report.departmentId);
-      const nameById = new Map(pool.map((p) => [p.workerId, p.fullName]));
+      const metaById = new Map(pool.map((p) => [p.workerId, p]));
 
       const scoringReport: ScoringReport = {
         organisationId: report.organisationId,
@@ -366,7 +366,8 @@ export async function registerAssignmentRoutes(
         minScoreThreshold: settings.auto_assign_min_score,
         candidates: ranked.map((r) => ({
           workerId: r.workerId,
-          fullName: nameById.get(r.workerId) ?? 'Worker',
+          fullName: metaById.get(r.workerId)?.fullName ?? 'Worker',
+          maxActiveTasks: metaById.get(r.workerId)?.maxActiveTasks ?? 0,
           score: r.score,
           meetsMinScore: r.score.total >= settings.auto_assign_min_score,
           lastAssignedAt: r.lastAssignedAt?.toISOString() ?? null,
@@ -631,7 +632,12 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'assignment.accepted',
-          payload: { assignmentId: assign.id, reportId: report.id, sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });
@@ -742,7 +748,13 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'assignment.reassignment_requested',
-          payload: { assignmentId: assign.id, reportId: report.id, reason: body.reason.trim(), sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            reason: body.reason.trim(),
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });
@@ -841,7 +853,12 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'report.in_progress',
-          payload: { assignmentId: assign.id, reportId: report.id, sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });
@@ -938,7 +955,13 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'report.blocked',
-          payload: { assignmentId: assign.id, reportId: report.id, reason: body.reason.trim(), sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            reason: body.reason.trim(),
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });
@@ -1035,7 +1058,12 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'report.unblocked',
-          payload: { assignmentId: assign.id, reportId: report.id, sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });
@@ -1144,7 +1172,13 @@ export async function registerAssignmentRoutes(
           aggregateType: 'assignment',
           aggregateId: assign.id,
           eventType: 'assignment.reassignment_requested',
-          payload: { assignmentId: assign.id, reportId: report.id, reason: body.reason.trim(), sourceEventId: ev.id },
+          payload: {
+            assignmentId: assign.id,
+            reportId: report.id,
+            reportNumber: updatedReport!.reportNumber,
+            reason: body.reason.trim(),
+            sourceEventId: ev.id,
+          },
         });
         return { updatedReport: updatedReport!, ev };
       });

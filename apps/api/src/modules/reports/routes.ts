@@ -16,11 +16,13 @@ import {
 } from 'drizzle-orm';
 import {
   ERROR_CODES,
+  STAFF_ROLES,
   createReportSchema,
   cursorQuerySchema,
   listReportsQuerySchema,
   reasonActionSchema,
   triageReportSchema,
+  type OrgRole,
   type OrgSettings,
   type ReportStatus,
 } from '@civicops/contracts';
@@ -29,6 +31,7 @@ import {
   aiSuggestions,
   assignments,
   departments,
+  memberships,
   reportAttachments,
   reportEvents,
   reportMerges,
@@ -52,9 +55,11 @@ import {
 } from '../../lib/geo.js';
 import { withIdempotency } from '../../lib/idempotency.js';
 import {
+  PUBLIC_FEED_STATUSES,
   canActorViewReport,
   isStaffActor,
   projectReportForActor,
+  sanitizeEventMetadataForViewer,
 } from '../../lib/projection.js';
 import {
   buildSeqPage,
@@ -313,8 +318,17 @@ export async function registerReportRoutes(
 
     const conditions = [eq(reports.organisationId, orgId), isNull(reports.deletedAt)];
 
-    if (actor.role === 'citizen' && !settings?.public_report_feed_enabled) {
-      conditions.push(eq(reports.reporterId, actor.userId));
+    if (actor.role === 'citizen') {
+      if (!settings?.public_report_feed_enabled) {
+        conditions.push(eq(reports.reporterId, actor.userId));
+      } else {
+        conditions.push(
+          or(
+            eq(reports.reporterId, actor.userId),
+            inArray(reports.status, [...PUBLIC_FEED_STATUSES]),
+          )!,
+        );
+      }
     } else if (actor.role === 'worker') {
       conditions.push(
         sql`EXISTS (
@@ -460,10 +474,13 @@ export async function registerReportRoutes(
         ? await checkMergedSourceCitizenAccess(db, orgId, reportId, actor)
         : false;
 
+    const publicFeedAllowedForReport =
+      Boolean(settings?.public_report_feed_enabled) &&
+      (PUBLIC_FEED_STATUSES as readonly string[]).includes(report.status);
     if (
       !canActorViewReport(report, actor, {
         isAssignedWorker,
-        publicFeedEnabled: Boolean(settings?.public_report_feed_enabled),
+        publicFeedEnabled: publicFeedAllowedForReport,
         allowMergedSourceLink: mergedSourceCitizenViewingCanonical,
       })
     ) {
@@ -1048,6 +1065,7 @@ export async function registerReportRoutes(
           id: reports.id,
           organisationId: reports.organisationId,
           reporterId: reports.reporterId,
+          status: reports.status,
         })
         .from(reports)
         .where(
@@ -1074,10 +1092,13 @@ export async function registerReportRoutes(
           ? await checkMergedSourceCitizenAccess(db, orgId, reportId, actor)
           : false;
 
+      const publicFeedAllowedForReport =
+        Boolean(settings?.public_report_feed_enabled) &&
+        (PUBLIC_FEED_STATUSES as readonly string[]).includes(report.status);
       if (
         !canActorViewReport(report, actor, {
           isAssignedWorker,
-          publicFeedEnabled: Boolean(settings?.public_report_feed_enabled),
+          publicFeedEnabled: publicFeedAllowedForReport,
           allowMergedSourceLink: mergedSourceCitizenViewingCanonical,
         })
       ) {
@@ -1106,27 +1127,62 @@ export async function registerReportRoutes(
           isInternal: reportEvents.isInternal,
           metadataJson: reportEvents.metadataJson,
           actorId: reportEvents.actorId,
+          actorFullName: users.fullName,
+          actorRole: memberships.role,
           createdAt: reportEvents.createdAt,
         })
         .from(reportEvents)
+        .leftJoin(users, eq(reportEvents.actorId, users.id))
+        .leftJoin(
+          memberships,
+          and(
+            eq(memberships.userId, reportEvents.actorId),
+            eq(memberships.organisationId, orgId),
+            isNull(memberships.deletedAt),
+          ),
+        )
         .where(and(...conditions))
         .orderBy(asc(reportEvents.seq))
         .limit(query.limit + 1);
 
       const paged = buildSeqPage(rows, query.limit);
       return reply.send({
-        data: paged.data.map((e) => ({
-          seq: e.seq,
-          id: e.id,
-          eventType: e.eventType,
-          fromStatus: e.fromStatus,
-          toStatus: e.toStatus,
-          reason: e.reason,
-          isInternal: e.isInternal,
-          metadata: e.metadataJson,
-          actorId: staff ? e.actorId : null,
-          createdAt: e.createdAt.toISOString(),
-        })),
+        data: paged.data.map((e) => {
+          let actorName = 'System';
+          let actorRole: string | null = null;
+          if (e.actorId !== null) {
+            if (staff) {
+              actorName = e.actorFullName ?? 'System';
+              actorRole = e.actorRole ?? null;
+            } else if (e.actorId === actor.userId) {
+              actorName = e.actorFullName ?? 'You';
+              actorRole = e.actorRole ?? null;
+            } else if (e.actorRole && STAFF_ROLES.includes(e.actorRole as OrgRole)) {
+              actorName = 'Staff';
+              actorRole = 'staff';
+            } else if (e.actorRole === 'worker') {
+              actorName = 'Field Worker';
+              actorRole = 'worker';
+            } else {
+              actorName = 'Citizen';
+              actorRole = 'citizen';
+            }
+          }
+          return {
+            seq: e.seq,
+            id: e.id,
+            eventType: e.eventType,
+            fromStatus: e.fromStatus,
+            toStatus: e.toStatus,
+            reason: e.reason,
+            isInternal: e.isInternal,
+            metadata: sanitizeEventMetadataForViewer(e.metadataJson, staff),
+            actorId: staff ? e.actorId : null,
+            actorName,
+            actorRole,
+            createdAt: e.createdAt.toISOString(),
+          };
+        }),
         page: paged.page,
       });
     },

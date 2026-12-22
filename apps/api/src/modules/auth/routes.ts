@@ -59,8 +59,18 @@ function setAuthCookies(
 }
 
 function clearAuthCookies(reply: FastifyReply, env: AppEnv): void {
-  reply.clearCookie(COOKIES.ACCESS, { path: '/api/v1', secure: env.COOKIE_SECURE });
-  reply.clearCookie(COOKIES.REFRESH, { path: '/api/v1/auth', secure: env.COOKIE_SECURE });
+  reply.clearCookie(COOKIES.ACCESS, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/api/v1',
+    secure: env.COOKIE_SECURE,
+  });
+  reply.clearCookie(COOKIES.REFRESH, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/api/v1/auth',
+    secure: env.COOKIE_SECURE,
+  });
 }
 
 export async function registerAuthRoutes(
@@ -69,6 +79,13 @@ export async function registerAuthRoutes(
 ): Promise<void> {
   const authRateLimit = {
     config: { rateLimit: { max: env.RATE_LIMIT_MAX_AUTH, timeWindow: '1 minute' } },
+  };
+  let dummyHashPromise: Promise<string> | null = null;
+  const getDummyHash = () => {
+    if (!dummyHashPromise) {
+      dummyHashPromise = hashPassword(randomUUID());
+    }
+    return dummyHashPromise;
   };
 
   app.post('/auth/register', authRateLimit, async (req, reply) => {
@@ -189,6 +206,7 @@ export async function registerAuthRoutes(
       .limit(1);
 
     if (!user || user.status !== 'active') {
+      await verifyPassword(await getDummyHash(), body.password);
       throw new AppError(401, ERROR_CODES.UNAUTHENTICATED, 'Invalid email or password.');
     }
 
@@ -291,7 +309,7 @@ export async function registerAuthRoutes(
     });
   });
 
-  app.post('/auth/refresh', async (req, reply) => {
+  app.post('/auth/refresh', authRateLimit, async (req, reply) => {
     const rawRefresh = req.cookies?.[COOKIES.REFRESH];
     if (!rawRefresh) {
       clearAuthCookies(reply, env);
@@ -460,15 +478,22 @@ export async function registerAuthRoutes(
   app.post('/auth/logout', async (req, reply) => {
     const rawRefresh = req.cookies?.[COOKIES.REFRESH];
     if (rawRefresh) {
-      await db
-        .update(refreshSessions)
-        .set({ revokedAt: new Date(), revokedReason: 'logout' })
-        .where(
-          and(
-            eq(refreshSessions.tokenHash, sha256Hex(rawRefresh)),
-            isNull(refreshSessions.revokedAt),
-          ),
-        );
+      const [session] = await db
+        .select({ familyId: refreshSessions.familyId })
+        .from(refreshSessions)
+        .where(eq(refreshSessions.tokenHash, sha256Hex(rawRefresh)))
+        .limit(1);
+      if (session) {
+        await db
+          .update(refreshSessions)
+          .set({ revokedAt: new Date(), revokedReason: 'logout' })
+          .where(
+            and(
+              eq(refreshSessions.familyId, session.familyId),
+              isNull(refreshSessions.revokedAt),
+            ),
+          );
+      }
     }
     clearAuthCookies(reply, env);
     return reply.status(204).send();
@@ -534,38 +559,59 @@ export async function registerAuthRoutes(
     const body = acceptInvitationSchema.parse(req.body);
     const tokenHash = sha256Hex(body.token);
 
-    const [invite] = await db
-      .select()
-      .from(invitations)
-      .where(and(eq(invitations.tokenHash, tokenHash), isNull(invitations.acceptedAt)))
-      .limit(1);
-
-    if (!invite || invite.expiresAt.getTime() <= Date.now()) {
-      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invitation is invalid or expired.');
-    }
-
-    const passwordHash = await hashPassword(body.password);
-    const email = invite.email.toLowerCase();
-    const userId = randomUUID();
+    const newUserId = randomUUID();
     const membershipId = randomUUID();
     const sessionId = randomUUID();
     const familyId = randomUUID();
     const refreshToken = generateOpaqueToken();
     const expiresAt = new Date(Date.now() + env.REFRESH_TTL_DAYS * 86400 * 1000);
 
-    let finalUserId: string = userId;
-    await db.transaction(async (tx) => {
+    const accepted = await db.transaction(async (tx) => {
+      const [invite] = await tx
+        .select()
+        .from(invitations)
+        .where(eq(invitations.tokenHash, tokenHash))
+        .for('update');
+
+      if (!invite || invite.expiresAt.getTime() <= Date.now()) {
+        throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invitation is invalid or expired.');
+      }
+      if (invite.acceptedAt !== null) {
+        throw new AppError(409, ERROR_CODES.INVALID_TRANSITION, 'Invitation has already been accepted.');
+      }
+
+      const email = invite.email.toLowerCase();
       const [existingUser] = await tx
         .select()
         .from(users)
         .where(and(eq(users.email, email), isNull(users.deletedAt)))
         .limit(1);
 
+      let finalUserId: string = newUserId;
       if (existingUser) {
+        if (existingUser.platformRole === 'platform_admin') {
+          throw new AppError(
+            403,
+            ERROR_CODES.FORBIDDEN,
+            'Platform admin accounts cannot accept organisation invitations.',
+          );
+        }
+        const sessionMatches = req.actor?.userId === existingUser.id;
+        if (!sessionMatches) {
+          const passwordValid = await verifyPassword(existingUser.passwordHash, body.password);
+          if (!passwordValid) {
+            throw new AppError(
+              401,
+              ERROR_CODES.UNAUTHENTICATED,
+              'Existing account must authenticate with current password or active session.',
+            );
+          }
+        }
         finalUserId = existingUser.id;
       } else {
+        const passwordHash = await hashPassword(body.password);
         await tx.insert(users).values({
-          id: userId,
+          id: newUserId,
           email,
           passwordHash,
           fullName: body.fullName.trim(),
@@ -573,6 +619,16 @@ export async function registerAuthRoutes(
           platformRole: 'none',
           status: 'active',
         });
+      }
+
+      const [claimedInvite] = await tx
+        .update(invitations)
+        .set({ acceptedAt: new Date() })
+        .where(and(eq(invitations.id, invite.id), isNull(invitations.acceptedAt)))
+        .returning({ id: invitations.id });
+
+      if (!claimedInvite) {
+        throw new AppError(409, ERROR_CODES.INVALID_TRANSITION, 'Invitation has already been accepted.');
       }
 
       await tx
@@ -588,11 +644,6 @@ export async function registerAuthRoutes(
         })
         .onConflictDoNothing();
 
-      await tx
-        .update(invitations)
-        .set({ acceptedAt: new Date() })
-        .where(eq(invitations.id, invite.id));
-
       await tx.insert(refreshSessions).values({
         id: sessionId,
         userId: finalUserId,
@@ -605,15 +656,17 @@ export async function registerAuthRoutes(
         ipPrefix: maskIpPrefix(req.ip),
         expiresAt,
       });
+
+      return { finalUserId, invite };
     });
 
     const accessToken = await signAccessToken(
       {
-        sub: finalUserId,
-        orgId: invite.organisationId,
-        role: invite.role as OrgRole,
-        deptId: invite.departmentId,
-        zoneId: invite.zoneId,
+        sub: accepted.finalUserId,
+        orgId: accepted.invite.organisationId,
+        role: accepted.invite.role as OrgRole,
+        deptId: accepted.invite.departmentId,
+        zoneId: accepted.invite.zoneId,
         platformRole: 'none',
       },
       env.JWT_ACCESS_SECRET,
@@ -621,6 +674,10 @@ export async function registerAuthRoutes(
     );
     setAuthCookies(reply, env, accessToken, refreshToken);
 
-    return reply.status(201).send({ ok: true, userId: finalUserId, organisationId: invite.organisationId });
+    return reply.status(201).send({
+      ok: true,
+      userId: accepted.finalUserId,
+      organisationId: accepted.invite.organisationId,
+    });
   });
 }

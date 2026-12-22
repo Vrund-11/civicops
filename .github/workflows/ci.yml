@@ -39,16 +39,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      minio:
-        image: minio/minio:latest
-        env:
-          MINIO_ROOT_USER: minioadmin
-          MINIO_ROOT_PASSWORD: minioadmin
-        ports:
-          - 9000:9000
-        options: >-
-          --entrypoint /bin/sh
-          -c "minio server /data"
 
     env:
       NODE_ENV: test
@@ -97,9 +87,10 @@ jobs:
       - name: Test unit & integration suites
         run: pnpm test
 
-      - name: Initialize MinIO bucket & install Chromium for E2E
+      - name: Start MinIO S3 container, initialize bucket & install Chromium for E2E
         run: |
-          pnpm --filter @civicops/api exec node -e "import('@aws-sdk/client-s3').then(async ({S3Client, CreateBucketCommand, HeadBucketCommand}) => { const s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: process.env.S3_ACCESS_KEY, secretAccessKey: process.env.S3_SECRET_KEY } }); for (let i=0;i<15;i++) { try { await s3.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } catch (e) { if (e?.name === 'NotFound' || e?.['$metadata']?.httpStatusCode === 404) { await s3.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } await new Promise(r => setTimeout(r, 1000)); } } throw new Error('MinIO not ready'); })"
+          docker run -d --rm --name civicops-ci-minio -p 9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin cgr.dev/chainguard/minio:latest server /tmp/minio-data
+          pnpm --filter @civicops/api exec node -e "import('@aws-sdk/client-s3').then(async ({S3Client, CreateBucketCommand, HeadBucketCommand}) => { const s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: process.env.S3_ACCESS_KEY, secretAccessKey: process.env.S3_SECRET_KEY } }); for (let i=0;i<20;i++) { try { await s3.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } catch (e) { if (e?.name === 'NotFound' || e?.['$metadata']?.httpStatusCode === 404) { await s3.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } await new Promise(r => setTimeout(r, 1000)); } } throw new Error('MinIO not ready'); })"
           pnpm exec playwright install chromium
 
       - name: Run Playwright visual & full-stack E2E tests

@@ -320,6 +320,37 @@ async function performAtomicAssign(
   };
 }
 
+async function loadLockedAssignmentAndReport(
+  tx: DbTx,
+  orgId: string,
+  assignmentId: string,
+) {
+  const [peek] = await tx
+    .select({ reportId: assignments.reportId })
+    .from(assignments)
+    .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
+    .limit(1);
+  if (!peek) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+  }
+
+  const [report] = await tx
+    .select()
+    .from(reports)
+    .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
+    .for('update');
+  const [assign] = await tx
+    .select()
+    .from(assignments)
+    .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
+    .for('update');
+
+  if (!report || !assign) {
+    throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+  }
+  return { report, assign };
+}
+
 export async function registerAssignmentRoutes(
   app: FastifyInstance,
   { db, redis, auth }: ModuleDeps,
@@ -570,29 +601,7 @@ export async function registerAssignmentRoutes(
       const body = optionalVersionSchema.parse(req.body ?? {});
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId, workerId: assignments.workerId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) {
-          throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-        }
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) {
-          throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-        }
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (assign.workerId !== actor.userId) {
           throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the assigned worker may accept.');
         }
@@ -675,25 +684,7 @@ export async function registerAssignmentRoutes(
       const body = reasonRequiredAssignmentSchema.parse(req.body);
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (assign.workerId !== actor.userId) {
           throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the assigned worker may reject.');
         }
@@ -792,25 +783,7 @@ export async function registerAssignmentRoutes(
       const body = optionalVersionSchema.parse(req.body ?? {});
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (assign.workerId !== actor.userId) {
           throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the assigned worker may start work.');
         }
@@ -896,25 +869,7 @@ export async function registerAssignmentRoutes(
       const body = reasonRequiredAssignmentSchema.parse(req.body);
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (assign.workerId !== actor.userId) {
           throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the assigned worker may block work.');
         }
@@ -999,25 +954,7 @@ export async function registerAssignmentRoutes(
       const body = optionalVersionSchema.parse(req.body ?? {});
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (body.expectedReportVersion !== undefined && report.version !== body.expectedReportVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.');
         }
@@ -1101,25 +1038,7 @@ export async function registerAssignmentRoutes(
       const body = reasonRequiredAssignmentSchema.parse(req.body);
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (body.expectedReportVersion !== undefined && report.version !== body.expectedReportVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.');
         }
@@ -1216,25 +1135,7 @@ export async function registerAssignmentRoutes(
       const body = completeAssignmentSchema.parse(req.body);
 
       const res = await db.transaction(async (tx) => {
-        const [peek] = await tx
-          .select({ reportId: assignments.reportId })
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .limit(1);
-        if (!peek) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
-
-        const [report] = await tx
-          .select()
-          .from(reports)
-          .where(and(eq(reports.id, peek.reportId), eq(reports.organisationId, orgId)))
-          .for('update');
-        const [assign] = await tx
-          .select()
-          .from(assignments)
-          .where(and(eq(assignments.id, assignmentId), eq(assignments.organisationId, orgId)))
-          .for('update');
-
-        if (!report || !assign) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Assignment not found.');
+        const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
         if (assign.workerId !== actor.userId) {
           throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the assigned worker may complete work.');
         }

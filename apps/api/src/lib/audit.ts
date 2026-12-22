@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import {
   departmentSlaRulesSchema,
@@ -12,6 +12,7 @@ import {
 import type { DbClient } from '../db/client.js';
 import {
   DEFAULT_ORG_SETTINGS,
+  assignments,
   organisationCounters,
   organisations,
   outboxEvents,
@@ -155,6 +156,26 @@ export function computeDueAt(
 
 export function sseChannelForOrg(orgId: string): string {
   return `civicops:sse:${orgId}`;
+}
+
+export async function isWorkerAssignedToReport(
+  dbOrTx: DbOrTx,
+  orgId: string,
+  reportId: string,
+  workerId: string,
+): Promise<boolean> {
+  const rows = await dbOrTx
+    .select({ id: assignments.id })
+    .from(assignments)
+    .where(
+      and(
+        eq(assignments.organisationId, orgId),
+        eq(assignments.reportId, reportId),
+        eq(assignments.workerId, workerId),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 export async function publishSseEventBestEffort(

@@ -84,5 +84,31 @@ jobs:
           pnpm db:seed
           pnpm db:seed
 
-      - name: Test
+      - name: Test unit & integration suites
         run: pnpm test
+
+      - name: Start MinIO S3 container, initialize bucket & install Chromium for E2E
+        run: |
+          docker run -d --rm --name civicops-ci-minio -p 9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin cgr.dev/chainguard/minio:latest server /tmp/minio-data
+          pnpm --filter @civicops/api exec node -e "import('@aws-sdk/client-s3').then(async ({S3Client, CreateBucketCommand, HeadBucketCommand}) => { const s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: process.env.S3_ACCESS_KEY, secretAccessKey: process.env.S3_SECRET_KEY } }); for (let i=0;i<20;i++) { try { await s3.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } catch (e) { if (e?.name === 'NotFound' || e?.['$metadata']?.httpStatusCode === 404) { await s3.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET })); return; } await new Promise(r => setTimeout(r, 1000)); } } throw new Error('MinIO not ready'); })"
+          pnpm exec playwright install chromium
+
+      - name: Run Playwright visual & full-stack E2E tests
+        env:
+          E2E_FULL: '1'
+          E2E_SKIP_WEBSERVER: '1'
+        run: |
+          node apps/api/dist/server.js > /tmp/api.log 2>&1 &
+          API_PID=$!
+          node apps/worker/dist/index.js > /tmp/worker.log 2>&1 &
+          WORKER_PID=$!
+          pnpm --filter @civicops/web preview --port 5173 --strictPort > /tmp/web.log 2>&1 &
+          WEB_PID=$!
+          trap "kill $API_PID $WORKER_PID $WEB_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/v1/ready | grep -q '"ok"' && curl -fsS http://localhost:5173 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          pnpm test:e2e || (echo "=== API LOG ===" && cat /tmp/api.log && echo "=== WORKER LOG ===" && cat /tmp/worker.log && echo "=== WEB LOG ===" && cat /tmp/web.log && exit 1)

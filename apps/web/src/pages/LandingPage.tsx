@@ -54,8 +54,8 @@ export function LandingPage() {
 
       <main id="main-content">
         {/* Hero */}
-        <section className="border-b border-slate-200 bg-white">
-          <div className="mx-auto grid max-w-6xl gap-12 px-5 py-16 sm:px-8 lg:grid-cols-12 lg:items-center lg:py-24">
+        <section className="flex min-h-[calc(100vh-4rem)] items-center border-b border-slate-200 bg-white">
+          <div className="mx-auto grid w-full max-w-6xl gap-12 px-5 py-14 sm:px-8 lg:grid-cols-12 lg:items-center lg:py-20">
             <div className="animate-enter space-y-6 lg:col-span-6">
               <p className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold uppercase tracking-wide text-[#0369A1]">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />

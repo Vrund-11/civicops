@@ -1,3 +1,5 @@
+import { sha256FileHex } from './format';
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -217,3 +219,44 @@ export const api = {
   uploadMultipart: <T>(path: string, formData: FormData, opts?: Omit<ApiRequestOptions, 'body' | 'method'>) =>
     apiRequest<T>(path, { ...opts, method: 'POST', body: formData }),
 };
+
+export async function uploadReportAttachment(
+  reportId: string,
+  file: File,
+  evidenceStage: 'initial' | 'progress' | 'completion',
+  checksumSha256?: string,
+): Promise<{ id: string }> {
+  const checksum = checksumSha256 ?? (await sha256FileHex(file));
+
+  try {
+    const presign = await api.post<{ attachmentId: string; uploadUrl: string }>(
+      `/reports/${reportId}/attachments/presign`,
+      {
+        filename: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        checksumSha256: checksum,
+        evidenceStage,
+      },
+    );
+
+    const putRes = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error('Presigned upload rejected');
+    }
+
+    await api.post(`/reports/${reportId}/attachments/${presign.attachmentId}/complete`, {
+      checksumSha256: checksum,
+    });
+    return { id: presign.attachmentId };
+  } catch {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('evidenceStage', evidenceStage);
+    return api.uploadMultipart<{ id: string }>(`/reports/${reportId}/attachments`, fd);
+  }
+}

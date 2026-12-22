@@ -1,0 +1,58 @@
+import type { Pool } from 'pg';
+import type { Logger } from 'pino';
+
+export interface CleanupResult {
+  expiredAttachments: number;
+  deletedIdempotencyKeys: number;
+  deletedRefreshSessions: number;
+  deletedNotifications: number;
+  deletedDlqJobs: number;
+}
+
+export async function handleCleanupJob(pool: Pool, logger: Logger): Promise<CleanupResult> {
+  // 1. Expire pending report_attachments > 24h old
+  const attachRes = await pool.query(
+    `UPDATE report_attachments
+     SET upload_status = 'expired', updated_at = now()
+     WHERE upload_status = 'pending'
+       AND created_at < now() - interval '24 hours'`,
+  );
+
+  // 2. Delete expired idempotency_keys (> 24h past expires_at = > 48h total)
+  const idemRes = await pool.query(
+    `DELETE FROM idempotency_keys
+     WHERE expires_at < now() - interval '24 hours'`,
+  );
+
+  // 3. Delete old refresh_sessions (> 30d past expiry or revocation)
+  const sessRes = await pool.query(
+    `DELETE FROM refresh_sessions
+     WHERE expires_at < now() - interval '30 days'
+        OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days')`,
+  );
+
+  // 4. Delete old read notifications (> 180d) and very old unread notifications (> 365d)
+  const notifRes = await pool.query(
+    `DELETE FROM notifications
+     WHERE (read_at IS NOT NULL AND read_at < now() - interval '180 days')
+        OR (read_at IS NULL AND created_at < now() - interval '365 days')`,
+  );
+
+  // 5. Delete resolved dead_letter_jobs (> 90d)
+  const dlqRes = await pool.query(
+    `DELETE FROM dead_letter_jobs
+     WHERE status IN ('replayed', 'discarded')
+       AND failed_at < now() - interval '90 days'`,
+  );
+
+  const result: CleanupResult = {
+    expiredAttachments: attachRes.rowCount ?? 0,
+    deletedIdempotencyKeys: idemRes.rowCount ?? 0,
+    deletedRefreshSessions: sessRes.rowCount ?? 0,
+    deletedNotifications: notifRes.rowCount ?? 0,
+    deletedDlqJobs: dlqRes.rowCount ?? 0,
+  };
+
+  logger.info(result, 'retention cleanup completed');
+  return result;
+}

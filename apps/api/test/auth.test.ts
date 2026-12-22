@@ -14,6 +14,7 @@ import { eq } from 'drizzle-orm';
 
 loadDotEnvFile();
 const env = loadEnv({
+  ...process.env,
   NODE_ENV: 'test',
   LOG_LEVEL: 'silent',
   COOKIE_SECURE: 'false',

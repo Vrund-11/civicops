@@ -32,6 +32,7 @@ import { createS3Client } from '../src/lib/s3.js';
 
 loadDotEnvFile();
 const env = loadEnv({
+  ...process.env,
   NODE_ENV: 'test',
   LOG_LEVEL: 'silent',
   COOKIE_SECURE: 'false',

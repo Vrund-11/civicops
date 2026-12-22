@@ -19,7 +19,7 @@ export function setup() {
     { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' } },
   );
   check(loginRes, { 'login ok': (r) => r.status === 200 });
-  const cookies = http.cookieJar().cookiesForURL(BASE_URL);
+  const cookies = http.cookieJar().cookiesForURL(`${BASE_URL}/api/v1/reports`);
   const cookieHeader = cookies.civicops_access ? `civicops_access=${cookies.civicops_access[0]}` : '';
   const workersRes = http.get(`${BASE_URL}/api/v1/workers`, { headers: { Cookie: cookieHeader } });
   const workerId = workersRes.json('data.0.workerId');

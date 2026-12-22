@@ -25,7 +25,7 @@ export function setup() {
   );
   check(res, { 'login ok': (r) => r.status === 200 });
   const jar = http.cookieJar();
-  const cookies = jar.cookiesForURL(BASE_URL);
+  const cookies = jar.cookiesForURL(`${BASE_URL}/api/v1/reports`);
   const accessCookie = cookies.civicops_access ? `civicops_access=${cookies.civicops_access[0]}` : '';
   return { cookieHeader: accessCookie };
 }

@@ -24,7 +24,7 @@ export function setup() {
     { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' } },
   );
   check(res, { 'login ok': (r) => r.status === 200 });
-  const cookies = http.cookieJar().cookiesForURL(BASE_URL);
+  const cookies = http.cookieJar().cookiesForURL(`${BASE_URL}/api/v1/reports`);
   const cookieHeader = cookies.civicops_access ? `civicops_access=${cookies.civicops_access[0]}` : '';
   const listRes = http.get(`${BASE_URL}/api/v1/reports?limit=10`, { headers: { Cookie: cookieHeader } });
   const ids = (listRes.json('data') || []).map((r) => r.id);

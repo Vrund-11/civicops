@@ -1,4 +1,5 @@
-import { STAFF_ROLES } from '@civicops/contracts';
+import { ERROR_CODES, STAFF_ROLES, type OrgSettings } from '@civicops/contracts';
+import { AppError } from './errors.js';
 import type { AuthActor } from '../plugins/auth.js';
 
 export interface ProjectableReport {
@@ -65,6 +66,8 @@ export interface ProjectionExtras {
   aiSuggestions?: Array<Record<string, unknown>>;
   events?: ProjectableEvent[];
   canonicalReport?: ProjectableCanonicalPointer | null;
+  completedAssignmentWorkerId?: string | null;
+  orgSettings?: Pick<OrgSettings, 'reopen_window_days' | 'max_reopens'> | null;
   isAssignedWorker?: boolean;
   publicFeedEnabled?: boolean;
   mergedSourceCitizenViewingCanonical?: boolean;
@@ -114,8 +117,38 @@ export function isStaffActor(actor: AuthActor): boolean {
   return Boolean(actor.role && STAFF_ROLES.includes(actor.role));
 }
 
+export function isWithinStaffJurisdiction(
+  report: Pick<ProjectableReport, 'departmentId' | 'zoneId'>,
+  actor: AuthActor,
+): boolean {
+  if (actor.role !== 'officer' && actor.role !== 'supervisor') {
+    return true;
+  }
+  if (actor.deptId && report.departmentId && report.departmentId !== actor.deptId) {
+    return false;
+  }
+  if (actor.zoneId && report.zoneId && report.zoneId !== actor.zoneId) {
+    return false;
+  }
+  return true;
+}
+
+export function assertStaffJurisdiction(
+  actor: AuthActor,
+  report: Pick<ProjectableReport, 'departmentId' | 'zoneId'>,
+): void {
+  if (!isWithinStaffJurisdiction(report, actor)) {
+    throw new AppError(
+      403,
+      ERROR_CODES.FORBIDDEN,
+      'Report is outside your department or zone jurisdiction.',
+    );
+  }
+}
+
 export function canActorViewReport(
-  report: Pick<ProjectableReport, 'organisationId' | 'reporterId'>,
+  report: Pick<ProjectableReport, 'organisationId' | 'reporterId'> &
+    Partial<Pick<ProjectableReport, 'departmentId' | 'zoneId'>>,
   actor: AuthActor,
   options?: { isAssignedWorker?: boolean; publicFeedEnabled?: boolean; allowMergedSourceLink?: boolean },
 ): boolean {
@@ -123,7 +156,10 @@ export function canActorViewReport(
     return false;
   }
   if (isStaffActor(actor)) {
-    return true;
+    return isWithinStaffJurisdiction(
+      { departmentId: report.departmentId ?? null, zoneId: report.zoneId ?? null },
+      actor,
+    );
   }
   if (actor.role === 'worker') {
     return Boolean(options?.isAssignedWorker);
@@ -143,6 +179,11 @@ function toIso(value: Date | string | null): string | null {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function roundApproxCoord(value: number | null): number | null {
+  if (value === null) return null;
+  return Math.round(value * 1000) / 1000;
+}
+
 export function projectReportForActor(
   report: ProjectableReport,
   actor: AuthActor,
@@ -160,6 +201,8 @@ export function projectReportForActor(
 
   const staff = isStaffActor(actor);
   const isOwner = report.reporterId === actor.userId;
+  const isPublicFeedNonOwner =
+    !staff && !isOwner && Boolean(extra.publicFeedEnabled) && !extra.mergedSourceCitizenViewingCanonical;
   const isPublicOrCanonicalNonOwner =
     !staff &&
     !isOwner &&
@@ -183,7 +226,12 @@ export function projectReportForActor(
     safetyCritical: report.safetyCritical,
     status: report.status,
     ...(isPublicOrCanonicalNonOwner
-      ? {}
+      ? isPublicFeedNonOwner
+        ? {
+            latitude: roundApproxCoord(report.latitude),
+            longitude: roundApproxCoord(report.longitude),
+          }
+        : {}
       : {
           latitude: report.latitude,
           longitude: report.longitude,
@@ -202,9 +250,27 @@ export function projectReportForActor(
     updatedAt: toIso(report.updatedAt),
   };
 
+  if (extra.orgSettings) {
+    const verifiedMs = report.verifiedAt ? new Date(report.verifiedAt).getTime() : null;
+    const withinReopenWindow =
+      verifiedMs !== null &&
+      !Number.isNaN(verifiedMs) &&
+      Date.now() <= verifiedMs + extra.orgSettings.reopen_window_days * 86400 * 1000;
+    const underMaxReopens = report.reopenCount < extra.orgSettings.max_reopens;
+    base.withinReopenWindow = withinReopenWindow;
+    base.canReopen =
+      report.status === 'verified' &&
+      (actor.role === 'supervisor' ||
+        actor.role === 'org_admin' ||
+        (actor.role === 'citizen' && isOwner && withinReopenWindow && underMaxReopens));
+  }
+
   if (staff) {
     base.reporterId = report.reporterId;
     base.slaEscalatedAt = toIso(report.slaEscalatedAt);
+    if (extra.completedAssignmentWorkerId !== undefined) {
+      base.completedAssignmentWorkerId = extra.completedAssignmentWorkerId;
+    }
     if (extra.reporter) {
       base.reporter = {
         id: extra.reporter.id,

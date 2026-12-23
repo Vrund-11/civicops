@@ -23,7 +23,7 @@ import {
 import type { OrgRole } from '@civicops/contracts';
 import { useAuth } from '../lib/auth';
 import { useEventStream, type StreamStatus } from '../lib/sse';
-import { useNotificationsPreview } from '../lib/queries';
+import { useMemberships, useNotificationsPreview } from '../lib/queries';
 import { cn, formatRelativeTime, formatRole, roleHomePath } from '../lib/format';
 import { api } from '../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -48,7 +48,7 @@ const NAV_ITEMS: NavItem[] = [
 
   { to: '/tasks', label: 'My Tasks', icon: Wrench, roles: ['worker'], group: 'Field Work' },
 
-  { to: '/admin/departments', label: 'Departments', icon: Building2, roles: ['org_admin'], group: 'Administration' },
+  { to: '/admin/departments', label: 'Departments', icon: Building2, roles: ['org_admin', 'supervisor'], group: 'Administration' },
   { to: '/admin/zones', label: 'Zones', icon: MapPin, roles: ['org_admin'], group: 'Administration' },
   { to: '/admin/users', label: 'Users & Crews', icon: Users, roles: ['org_admin'], group: 'Administration' },
   { to: '/admin/settings', label: 'Policies', icon: Settings, roles: ['org_admin'], group: 'Administration' },
@@ -115,16 +115,20 @@ export function BrandMark({ inverse = false }: { inverse?: boolean }) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { session, role, isPlatformAdmin, logout } = useAuth();
+  const { session, role, isPlatformAdmin, logout, switchOrganisation } = useAuth();
   const streamStatus = useEventStream();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [switchingOrg, setSwitchingOrg] = useState(false);
   const notifRef = useRef<HTMLDivElement | null>(null);
 
-  const notifQuery = useNotificationsPreview(Boolean(session));
+  const hasOrg = Boolean(session?.organisation?.id);
+  const notifQuery = useNotificationsPreview(hasOrg);
+  const membershipsQuery = useMemberships(Boolean(session));
+  const memberships = membershipsQuery.data ?? [];
   const notifications = notifQuery.data?.data ?? [];
   const unreadCount =
     notifQuery.data?.unreadCount ?? notifications.filter((n) => !n.readAt).length;
@@ -207,46 +211,48 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       ))}
 
-      <div className="space-y-1 border-t border-slate-800 pt-4">
-        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-          Account
-        </p>
-        <NavLink
-          to="/notifications"
-          className={({ isActive }) =>
-            cn(
-              'flex min-h-[42px] items-center justify-between gap-3 rounded-lg px-3 text-sm font-bold transition-colors',
-              isActive
-                ? 'bg-[#0369A1] text-white'
-                : 'text-slate-200 hover:bg-slate-800 hover:text-white',
-            )
-          }
-        >
-          <span className="flex items-center gap-3">
-            <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Notifications</span>
-          </span>
-          {unreadCount > 0 && (
-            <span className="tabular-nums rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">
-              {unreadCount}
+      {hasOrg && (
+        <div className="space-y-1 border-t border-slate-800 pt-4">
+          <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Account
+          </p>
+          <NavLink
+            to="/notifications"
+            className={({ isActive }) =>
+              cn(
+                'flex min-h-[42px] items-center justify-between gap-3 rounded-lg px-3 text-sm font-bold transition-colors',
+                isActive
+                  ? 'bg-[#0369A1] text-white'
+                  : 'text-slate-200 hover:bg-slate-800 hover:text-white',
+              )
+            }
+          >
+            <span className="flex items-center gap-3">
+              <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Notifications</span>
             </span>
-          )}
-        </NavLink>
-        <NavLink
-          to="/settings/notifications"
-          className={({ isActive }) =>
-            cn(
-              'flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-sm font-bold transition-colors',
-              isActive
-                ? 'bg-[#0369A1] text-white'
-                : 'text-slate-200 hover:bg-slate-800 hover:text-white',
-            )
-          }
-        >
-          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Preferences</span>
-        </NavLink>
-      </div>
+            {unreadCount > 0 && (
+              <span className="tabular-nums rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                {unreadCount}
+              </span>
+            )}
+          </NavLink>
+          <NavLink
+            to="/settings/notifications"
+            className={({ isActive }) =>
+              cn(
+                'flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-sm font-bold transition-colors',
+                isActive
+                  ? 'bg-[#0369A1] text-white'
+                  : 'text-slate-200 hover:bg-slate-800 hover:text-white',
+              )
+            }
+          >
+            <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Preferences</span>
+          </NavLink>
+        </div>
+      )}
     </nav>
   );
 
@@ -344,73 +350,111 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <SseStatusPill status={streamStatus} />
+            {memberships.length > 1 && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                <span className="sr-only">Switch organisation</span>
+                <select
+                  aria-label="Switch organisation"
+                  disabled={switchingOrg}
+                  value={session?.organisation?.id ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (!nextId || nextId === session?.organisation?.id) return;
+                    setSwitchingOrg(true);
+                    void switchOrganisation(nextId)
+                      .then((nextSession) => {
+                        navigate(
+                          roleHomePath(nextSession.membership?.role, nextSession.user.platformRole),
+                        );
+                      })
+                      .finally(() => setSwitchingOrg(false));
+                  }}
+                  className="h-9 max-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#0F172A]"
+                >
+                  {memberships.map((m) => (
+                    <option key={m.organisationId} value={m.organisationId}>
+                      {m.organisationName} ({formatRole(m.role)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
-            {/* Notification popover */}
-            <div ref={notifRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setNotifOpen((v) => !v)}
-                aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
-                aria-expanded={notifOpen}
-                className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0F172A] transition hover:bg-slate-50"
-              >
-                <Bell className="h-4.5 w-4.5" aria-hidden="true" />
-                {unreadCount > 0 && (
-                  <span className="tabular-nums absolute -top-1 -right-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </button>
+            {hasOrg ? (
+              <>
+                <SseStatusPill status={streamStatus} />
 
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-                  <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                    <p className="text-sm font-bold text-[#0F172A]">Notifications</p>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleMarkAllRead}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#0369A1] hover:underline"
-                      >
-                        <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                    {notifications.length === 0 ? (
-                      <p className="px-4 py-8 text-center text-xs text-slate-500">
-                        You are all caught up.
-                      </p>
-                    ) : (
-                      notifications.map((n) => (
-                        <Link
-                          key={n.id}
-                          to={n.reportId ? `/reports/${n.reportId}` : '/notifications'}
-                          className={cn(
-                            'block px-4 py-3 transition hover:bg-slate-50',
-                            !n.readAt && 'bg-sky-50/50',
-                          )}
-                        >
-                          <p className="text-xs font-bold text-[#0F172A]">{n.title}</p>
-                          <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">{n.body}</p>
-                          <p className="mt-1 text-[11px] text-slate-400">
-                            {formatRelativeTime(n.createdAt)}
-                          </p>
-                        </Link>
-                      ))
-                    )}
-                  </div>
-                  <Link
-                    to="/notifications"
-                    className="block border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-center text-xs font-bold text-[#0369A1] hover:bg-slate-100"
+                {/* Notification popover */}
+                <div ref={notifRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen((v) => !v)}
+                    aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+                    aria-expanded={notifOpen}
+                    className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0F172A] transition hover:bg-slate-50"
                   >
-                    View all notifications
-                  </Link>
+                    <Bell className="h-4.5 w-4.5" aria-hidden="true" />
+                    {unreadCount > 0 && (
+                      <span className="tabular-nums absolute -top-1 -right-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                        <p className="text-sm font-bold text-[#0F172A]">Notifications</p>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllRead}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#0369A1] hover:underline"
+                          >
+                            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                        {notifications.length === 0 ? (
+                          <p className="px-4 py-8 text-center text-xs text-slate-500">
+                            You are all caught up.
+                          </p>
+                        ) : (
+                          notifications.map((n) => (
+                            <Link
+                              key={n.id}
+                              to={n.reportId ? `/reports/${n.reportId}` : '/notifications'}
+                              className={cn(
+                                'block px-4 py-3 transition hover:bg-slate-50',
+                                !n.readAt && 'bg-sky-50/50',
+                              )}
+                            >
+                              <p className="text-xs font-bold text-[#0F172A]">{n.title}</p>
+                              <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">{n.body}</p>
+                              <p className="mt-1 text-[11px] text-slate-400">
+                                {formatRelativeTime(n.createdAt)}
+                              </p>
+                            </Link>
+                          ))
+                        )}
+                      </div>
+                      <Link
+                        to="/notifications"
+                        className="block border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-center text-xs font-bold text-[#0369A1] hover:bg-slate-100"
+                      >
+                        View all notifications
+                      </Link>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
+                Platform Console
+              </span>
+            )}
           </div>
         </header>
 

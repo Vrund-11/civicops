@@ -134,7 +134,15 @@ export async function handleAnalyticsRollupJob(
          COUNT(*) FILTER (
            WHERE r.status = 'reopened'
          )::int AS reopened_count,
-         0::int AS duplicate_count,
+         (
+           SELECT COUNT(*)::int
+           FROM report_merges rm
+           INNER JOIN reports sr ON sr.id = rm.source_report_id
+           WHERE rm.organisation_id = r.organisation_id
+             AND COALESCE(sr.department_id, $2::uuid) = COALESCE(r.department_id, $2::uuid)
+             AND COALESCE(sr.zone_id, $2::uuid) = COALESCE(r.zone_id, $2::uuid)
+             AND rm.created_at >= db.start_ts AND rm.created_at < db.end_ts
+         ) AS duplicate_count,
          COUNT(*) FILTER (
            WHERE r.due_at IS NOT NULL AND r.resolved_at IS NOT NULL
              AND r.resolved_at <= r.due_at
@@ -177,6 +185,7 @@ export async function handleAnalyticsRollupJob(
        resolved_count = EXCLUDED.resolved_count,
        verified_count = EXCLUDED.verified_count,
        reopened_count = EXCLUDED.reopened_count,
+       duplicate_count = EXCLUDED.duplicate_count,
        sla_met_count = EXCLUDED.sla_met_count,
        sla_breached_count = EXCLUDED.sla_breached_count,
        avg_triage_seconds = EXCLUDED.avg_triage_seconds,

@@ -205,6 +205,79 @@ export function DashboardPage() {
         </div>
       )}
 
+      {/* SLA Breakdowns by Department & Zone */}
+      {sla && ((sla.byDepartment?.length ?? 0) > 0 || (sla.byZone?.length ?? 0) > 0) && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="overflow-hidden">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-base font-bold text-[#0F172A]">SLA breakdown by department</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50 font-bold uppercase text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Department</th>
+                    <th className="px-4 py-2.5 text-right">On Track</th>
+                    <th className="px-4 py-2.5 text-right">At Risk</th>
+                    <th className="px-4 py-2.5 text-right">Overdue</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {(sla.byDepartment ?? []).map((d) => (
+                    <tr key={d.departmentId ?? 'unassigned'}>
+                      <td className="px-4 py-2.5 font-bold text-[#0F172A]">{d.departmentName}</td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-emerald-700 font-bold">
+                        {d.onTrackCount ?? d.onTrack ?? 0}
+                      </td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-amber-700 font-bold">
+                        {d.atRiskCount ?? d.atRisk ?? 0}
+                      </td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-[#DC2626] font-bold">
+                        {d.overdueCount ?? d.overdue ?? 0}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-base font-bold text-[#0F172A]">SLA breakdown by zone</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50 font-bold uppercase text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Zone</th>
+                    <th className="px-4 py-2.5 text-right">On Track</th>
+                    <th className="px-4 py-2.5 text-right">At Risk</th>
+                    <th className="px-4 py-2.5 text-right">Overdue</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {(sla.byZone ?? []).map((z) => (
+                    <tr key={z.zoneId ?? 'unassigned'}>
+                      <td className="px-4 py-2.5 font-bold text-[#0F172A]">{z.zoneName}</td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-emerald-700 font-bold">
+                        {z.onTrackCount ?? z.onTrack ?? 0}
+                      </td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-amber-700 font-bold">
+                        {z.atRiskCount ?? z.atRisk ?? 0}
+                      </td>
+                      <td className="tabular-nums px-4 py-2.5 text-right text-[#DC2626] font-bold">
+                        {z.overdueCount ?? z.overdue ?? 0}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
+
       {/* Charts */}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-5">

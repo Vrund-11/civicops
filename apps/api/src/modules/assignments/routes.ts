@@ -31,6 +31,7 @@ import {
 } from '../../lib/audit.js';
 import { AppError, isPgErrorCode } from '../../lib/errors.js';
 import { withIdempotency } from '../../lib/idempotency.js';
+import { assertStaffJurisdiction, isStaffActor } from '../../lib/projection.js';
 import {
   rankCandidates,
   type ScoringCandidate,
@@ -153,6 +154,7 @@ async function performAtomicAssign(
   if (!report) {
     throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
   }
+  assertStaffJurisdiction(params.actor, report);
 
   if (report.version !== params.expectedVersion) {
     throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
@@ -372,6 +374,7 @@ export async function registerAssignmentRoutes(
       if (!report) {
         throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
       }
+      assertStaffJurisdiction(actor, report);
 
       if (!report.departmentId) {
         return reply.send({ candidates: [], minScoreThreshold: 30 });
@@ -466,6 +469,7 @@ export async function registerAssignmentRoutes(
         if (!report) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
         }
+        assertStaffJurisdiction(actor, report);
         if (report.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
             reportId,
@@ -955,6 +959,9 @@ export async function registerAssignmentRoutes(
 
       const res = await db.transaction(async (tx) => {
         const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
+        if (isStaffActor(actor)) {
+          assertStaffJurisdiction(actor, report);
+        }
         if (body.expectedReportVersion !== undefined && report.version !== body.expectedReportVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.');
         }
@@ -1039,6 +1046,9 @@ export async function registerAssignmentRoutes(
 
       const res = await db.transaction(async (tx) => {
         const { report, assign } = await loadLockedAssignmentAndReport(tx, orgId, assignmentId);
+        if (isStaffActor(actor)) {
+          assertStaffJurisdiction(actor, report);
+        }
         if (body.expectedReportVersion !== undefined && report.version !== body.expectedReportVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.');
         }

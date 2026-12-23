@@ -26,7 +26,7 @@ Filterable operational queue with priority/SLA sorting, safety-critical flags, a
 ![Officer Triage Queue](./docs/images/triage-desktop.png)
 
 ### Open Issues Map (`1440×900`)
-Interactive OpenStreetMap / Leaflet view with status, priority, department, and zone filters across pinned reports.
+Interactive OpenStreetMap / Leaflet view (`tile.openstreetmap.org` primary with automatic `tile.openstreetmap.de` failover) featuring marker clustering and search, category, status, priority, department, zone, and safety-critical filters across pinned reports.
 
 ![Open Issues Map](./docs/images/map-view.png)
 
@@ -62,6 +62,14 @@ CivicOps runs as a **modular monolith API + asynchronous worker + React SPA** ba
 - **Atomic field dispatch**: `uq_assignments_one_active_per_report` and row-level locks guarantee at most one active worker assignment per report, backed by a deterministic 0–100 scoring preview and 5-level tie-breaking.
 - **Reliable async processing (`apps/worker`)**: Polls `outbox_events` with `SKIP LOCKED` into BullMQ queues (`report-ai`, `deduplication`, `notifications`, `sla`, `analytics`, `cleanup`), persisting terminal failures with redacted secrets into `dead_letter_jobs`.
 - **Multi-tenant & CSRF isolation**: Every operational query is scoped by `organisation_id` (`404` anti-enumeration across tenants), authenticated via HTTP-only rotating refresh cookies + `Origin`-checked mutations.
+
+### Operational & Admin Capabilities
+
+- **Resilient OSM Mapping**: Uses `OpenStreetMap` (`VITE_TILE_URL`) with `strict-origin-when-cross-origin` referrer policy and automatic `tileerror` failover to `tile.openstreetmap.de`, plus marker clustering and address-only fallback.
+- **Report Edit, Pin & Merge Audit**: `PATCH /reports/:reportId` lets citizens edit `submitted` reports and staff pin/update coordinates on address-only reports; `/triage` includes department/zone filters and a `/merges` duplicate merge audit log modal.
+- **Dispatch Recovery & Worker Availability**: Report detail supports staff **Unblock** (`POST /assignments/:assignmentId/unblock`) and **Request reassignment** (`POST /assignments/:assignmentId/request-reassignment`) actions; field workers have an availability toggle (`PATCH /workers/:workerId/profile`) and live workload summary (`GET /workers/:workerId/workload`) on `/tasks`.
+- **Inline Verification Evidence**: `/verify` renders inline before (`initial`) and after (`completion`) photo thumbnails alongside separation-of-duties checks.
+- **Admin, Invitations & Multi-Org**: Full edit/deactivation modals for departments (`PATCH /departments/:id` keywords) and zones (`PATCH /zones/:id` geometry), pending invitations table (`GET /users/invitations` with resend/revoke) on `/admin/users`, multi-org switcher (`GET /auth/memberships`) in `AppShell`, and `POST /platform/organisations` `bootstrapAdmin` provisioning.
 
 ---
 
@@ -134,6 +142,7 @@ Full reference and production hardening notes are in [docs/SECURITY-AND-OPERATIO
 | `AI_ENABLED` | `false` | Optional |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_TIMEOUT_MS` | `http://localhost:11434` / `qwen2.5:3b` / `5000` | If `AI_ENABLED=true` |
 | `RATE_LIMIT_MAX_GLOBAL` / `RATE_LIMIT_MAX_AUTH` | `300` / `10` | Optional |
+| `VITE_TILE_URL` / `VITE_TILE_ATTRIBUTION` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` / `© OpenStreetMap contributors` | Optional |
 | `SEED_DEMO_PASSWORD` | `CivicDev123!` (dev seed only) | Rejected if left default |
 | `LOG_LEVEL` | `info` | Optional |
 

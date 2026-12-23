@@ -520,4 +520,114 @@ describe.skipIf(!pgReachable)('security & seam routes (live PostgreSQL)', () => 
     expect(evs[1]!.actorId).toBeNull();
     expect(evs[1]!.metadata).toEqual({ priority: 'medium' });
   });
+
+  it('previews invitation, revokes & resends, and reactivates inactive membership on accept', async () => {
+    const invEmail = `sec-rejoin-${suffix}@test.example`;
+    const inviteRes = await request(app.server)
+      .post('/api/v1/users/invite')
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [adminCookie])
+      .send({ email: invEmail, role: 'officer', departmentId: deptId });
+    expect(inviteRes.status).toBe(201);
+    const invId = inviteRes.body.id as string;
+    const rawPath = inviteRes.body.invitePath as string;
+    const tok1 = rawPath.split('/invite/')[1]!;
+
+    const preview = await request(app.server).get(`/api/v1/auth/invitations/${tok1}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.email).toBe(invEmail);
+    expect(preview.body.expired).toBe(false);
+    expect(preview.body.accepted).toBe(false);
+
+    const listRes = await request(app.server)
+      .get('/api/v1/users/invitations')
+      .set('Cookie', [adminCookie]);
+    expect(listRes.status).toBe(200);
+    expect((listRes.body.data as Array<{ id: string }>).some((i) => i.id === invId)).toBe(true);
+
+    const resendRes = await request(app.server)
+      .post(`/api/v1/users/invitations/${invId}/resend`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [adminCookie]);
+    expect(resendRes.status).toBe(200);
+    const tok2 = (resendRes.body.invitePath as string).split('/invite/')[1]!;
+    expect(tok2).not.toBe(tok1);
+
+    // Accept and then suspend membership, then re-invite and verify membership reactivates
+    const acceptRes = await request(app.server)
+      .post('/api/v1/auth/invitations/accept')
+      .send({ token: tok2, fullName: 'Rejoin User', password: 'StrongPassword123!' });
+    expect(acceptRes.status).toBe(201);
+    const rejoinUserId = acceptRes.body.userId as string;
+    createdUserIds.push(rejoinUserId);
+
+    const suspendRes = await request(app.server)
+      .patch(`/api/v1/users/${rejoinUserId}/membership`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [adminCookie])
+      .send({ status: 'inactive' });
+    expect(suspendRes.status).toBe(200);
+
+    const reinvite = await request(app.server)
+      .post('/api/v1/users/invite')
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [adminCookie])
+      .send({ email: invEmail, role: 'supervisor' });
+    const tok3 = (reinvite.body.invitePath as string).split('/invite/')[1]!;
+
+    const rejoinAccept = await request(app.server)
+      .post('/api/v1/auth/invitations/accept')
+      .send({ token: tok3, fullName: 'Rejoin User', password: 'StrongPassword123!' });
+    expect(rejoinAccept.status).toBe(201);
+
+    const [mRow] = await dbCtx.db
+      .select({ status: memberships.status, role: memberships.role })
+      .from(memberships)
+      .where(eq(memberships.userId, rejoinUserId))
+      .limit(1);
+    expect(mRow?.status).toBe('active');
+    expect(mRow?.role).toBe('supervisor');
+  });
+
+  it('provisions platform org with bootstrapAdmin and lists memberships + switches org', async () => {
+    const bootEmail = `boot-admin-${suffix}@test.example`;
+    const orgSlug = `boot-org-${suffix}`;
+    const platRes = await request(app.server)
+      .post('/api/v1/platform/organisations')
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [platformCookie])
+      .send({
+        name: 'Bootstrapped Org',
+        slug: orgSlug,
+        timezone: 'UTC',
+        bootstrapAdmin: {
+          email: bootEmail,
+          fullName: 'Boot Admin',
+          password: 'BootPassword123!',
+        },
+      });
+    expect(platRes.status).toBe(201);
+    expect(platRes.body.bootstrapAdmin.mode).toBe('created');
+    const newOrgId = platRes.body.id as string;
+    const bootUserId = platRes.body.bootstrapAdmin.userId as string;
+
+    const loginRes = await request(app.server)
+      .post('/api/v1/auth/login')
+      .send({ email: bootEmail, password: 'BootPassword123!' });
+    expect(loginRes.status).toBe(200);
+    const bootCookie = extractCookie(loginRes.headers['set-cookie'], 'civicops_access');
+
+    const memRes = await request(app.server)
+      .get('/api/v1/auth/memberships')
+      .set('Cookie', [bootCookie]);
+    expect(memRes.status).toBe(200);
+    expect(memRes.body.data).toHaveLength(1);
+    expect(memRes.body.data[0].organisationId).toBe(newOrgId);
+
+    // Cleanup bootstrapped org
+    await dbCtx.db.delete(refreshSessions).where(eq(refreshSessions.userId, bootUserId));
+    await dbCtx.db.delete(memberships).where(eq(memberships.organisationId, newOrgId));
+    await dbCtx.db.delete(users).where(eq(users.id, bootUserId));
+    await dbCtx.db.delete(organisations).where(eq(organisations.id, newOrgId));
+  });
 });

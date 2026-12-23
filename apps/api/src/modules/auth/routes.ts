@@ -7,6 +7,7 @@ import {
   acceptInvitationSchema,
   loginSchema,
   registerSchema,
+  switchOrganisationSchema,
   type OrgRole,
   type PlatformRole,
 } from '@civicops/contracts';
@@ -18,6 +19,7 @@ import {
   organisations,
   refreshSessions,
   users,
+  workerProfiles,
 } from '../../db/schema/index.js';
 import {
   generateOpaqueToken,
@@ -555,6 +557,173 @@ export async function registerAuthRoutes(
     return reply.send({ user, organisation, membership });
   });
 
+  app.get('/auth/memberships', { preHandler: [auth.requireAuth] }, async (req, reply) => {
+    const actor = req.actor!;
+    const rows = await db
+      .select({
+        membershipId: memberships.id,
+        organisationId: organisations.id,
+        organisationName: organisations.name,
+        organisationSlug: organisations.slug,
+        timezone: organisations.timezone,
+        role: memberships.role,
+        departmentId: memberships.departmentId,
+        zoneId: memberships.zoneId,
+      })
+      .from(memberships)
+      .innerJoin(organisations, eq(memberships.organisationId, organisations.id))
+      .where(
+        and(
+          eq(memberships.userId, actor.userId),
+          eq(memberships.status, 'active'),
+          isNull(memberships.deletedAt),
+          eq(organisations.status, 'active'),
+          isNull(organisations.deletedAt),
+        ),
+      );
+
+    return reply.send({
+      data: rows.map((r) => ({
+        ...r,
+        current: r.organisationId === actor.orgId,
+      })),
+    });
+  });
+
+  app.post('/auth/switch-organisation', { preHandler: [auth.requireAuth] }, async (req, reply) => {
+    const actor = req.actor!;
+    const body = switchOrganisationSchema.parse(req.body);
+
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, actor.userId), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!user || user.status !== 'active') {
+      throw new AppError(401, ERROR_CODES.UNAUTHENTICATED, 'User account is inactive.');
+    }
+
+    const orgCondition = body.organisationId
+      ? eq(organisations.id, body.organisationId)
+      : eq(organisations.slug, body.organisationSlug!);
+
+    const [target] = await db
+      .select({
+        membership: memberships,
+        organisation: organisations,
+      })
+      .from(memberships)
+      .innerJoin(organisations, eq(memberships.organisationId, organisations.id))
+      .where(
+        and(
+          eq(memberships.userId, actor.userId),
+          eq(memberships.status, 'active'),
+          isNull(memberships.deletedAt),
+          eq(organisations.status, 'active'),
+          isNull(organisations.deletedAt),
+          orgCondition,
+        ),
+      )
+      .limit(1);
+
+    if (!target) {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Organisation membership not found.');
+    }
+
+    const refreshToken = generateOpaqueToken();
+    const sessionId = randomUUID();
+    const familyId = randomUUID();
+    const expiresAt = new Date(Date.now() + env.REFRESH_TTL_DAYS * 86400 * 1000);
+
+    await db.insert(refreshSessions).values({
+      id: sessionId,
+      userId: user.id,
+      organisationId: target.organisation.id,
+      familyId,
+      tokenHash: sha256Hex(refreshToken),
+      userAgentHash: req.headers['user-agent']
+        ? sha256Hex(req.headers['user-agent']).slice(0, 32)
+        : null,
+      ipPrefix: maskIpPrefix(req.ip),
+      expiresAt,
+    });
+
+    const accessToken = await signAccessToken(
+      {
+        sub: user.id,
+        orgId: target.organisation.id,
+        role: target.membership.role as OrgRole,
+        deptId: target.membership.departmentId,
+        zoneId: target.membership.zoneId,
+        platformRole: user.platformRole as PlatformRole,
+      },
+      env.JWT_ACCESS_SECRET,
+      env.JWT_ACCESS_TTL_SEC,
+    );
+    setAuthCookies(reply, env, accessToken, refreshToken);
+
+    return reply.send({
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        platformRole: user.platformRole as PlatformRole,
+        status: user.status,
+      },
+      organisation: {
+        id: target.organisation.id,
+        name: target.organisation.name,
+        slug: target.organisation.slug,
+        timezone: target.organisation.timezone,
+        status: target.organisation.status,
+      },
+      membership: {
+        id: target.membership.id,
+        role: target.membership.role,
+        departmentId: target.membership.departmentId,
+        zoneId: target.membership.zoneId,
+        status: target.membership.status,
+      },
+    });
+  });
+
+  app.get('/auth/invitations/:token', authRateLimit, async (req, reply) => {
+    const rawToken = String((req.params as { token?: string }).token ?? '');
+    if (rawToken.length < 16 || rawToken.length > 256) {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Invitation not found.');
+    }
+    const tokenHash = sha256Hex(rawToken);
+    const [row] = await db
+      .select({
+        email: invitations.email,
+        role: invitations.role,
+        expiresAt: invitations.expiresAt,
+        acceptedAt: invitations.acceptedAt,
+        organisationName: organisations.name,
+        organisationSlug: organisations.slug,
+      })
+      .from(invitations)
+      .innerJoin(organisations, eq(invitations.organisationId, organisations.id))
+      .where(and(eq(invitations.tokenHash, tokenHash), isNull(organisations.deletedAt)))
+      .limit(1);
+
+    if (!row) {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Invitation not found.');
+    }
+
+    return reply.send({
+      email: row.email,
+      role: row.role,
+      organisationName: row.organisationName,
+      organisationSlug: row.organisationSlug,
+      expiresAt: row.expiresAt.toISOString(),
+      expired: row.expiresAt.getTime() <= Date.now(),
+      accepted: row.acceptedAt !== null,
+    });
+  });
+
   app.post('/auth/invitations/accept', authRateLimit, async (req, reply) => {
     const body = acceptInvitationSchema.parse(req.body);
     const tokenHash = sha256Hex(body.token);
@@ -631,9 +800,33 @@ export async function registerAuthRoutes(
         throw new AppError(409, ERROR_CODES.INVALID_TRANSITION, 'Invitation has already been accepted.');
       }
 
-      await tx
-        .insert(memberships)
-        .values({
+      const [existingMembership] = await tx
+        .select()
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.organisationId, invite.organisationId),
+            eq(memberships.userId, finalUserId),
+            isNull(memberships.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      let finalMembershipId: string = membershipId;
+      if (existingMembership) {
+        finalMembershipId = existingMembership.id;
+        await tx
+          .update(memberships)
+          .set({
+            role: invite.role,
+            departmentId: invite.departmentId,
+            zoneId: invite.zoneId,
+            status: 'active',
+            updatedAt: new Date(),
+          })
+          .where(eq(memberships.id, existingMembership.id));
+      } else {
+        await tx.insert(memberships).values({
           id: membershipId,
           organisationId: invite.organisationId,
           userId: finalUserId,
@@ -641,8 +834,22 @@ export async function registerAuthRoutes(
           departmentId: invite.departmentId,
           zoneId: invite.zoneId,
           status: 'active',
-        })
-        .onConflictDoNothing();
+        });
+      }
+
+      if (invite.role === 'worker') {
+        await tx
+          .insert(workerProfiles)
+          .values({
+            membershipId: finalMembershipId,
+            organisationId: invite.organisationId,
+            skills: [],
+            maxActiveTasks: 5,
+            homeZoneId: invite.zoneId,
+            available: true,
+          })
+          .onConflictDoNothing();
+      }
 
       await tx.insert(refreshSessions).values({
         id: sessionId,

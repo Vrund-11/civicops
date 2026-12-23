@@ -31,6 +31,7 @@ interface AuthContextValue {
   }) => Promise<AuthSession>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<AuthSession | null>;
+  switchOrganisation: (organisationId: string) => Promise<AuthSession>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -110,6 +111,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
+  const switchOrganisation = useCallback(
+    async (organisationId: string) => {
+      const data = await api.post<AuthSession>('/auth/switch-organisation', { organisationId });
+      setSession(data);
+      setError(null);
+      queryClient.clear();
+      return data;
+    },
+    [queryClient],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
@@ -121,8 +133,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       refreshSession,
+      switchOrganisation,
     }),
-    [session, loading, error, login, register, logout, refreshSession],
+    [session, loading, error, login, register, logout, refreshSession, switchOrganisation],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

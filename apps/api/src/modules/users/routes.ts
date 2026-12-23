@@ -37,7 +37,7 @@ const listUsersQuerySchema = cursorQuerySchema.extend({
 
 export async function registerUserRoutes(
   app: FastifyInstance,
-  { db, auth }: ModuleDeps,
+  { db, env, auth }: ModuleDeps,
 ): Promise<void> {
   app.get(
     '/users',
@@ -79,14 +79,47 @@ export async function registerUserRoutes(
           status: memberships.status,
           lastLoginAt: users.lastLoginAt,
           createdAt: memberships.createdAt,
+          wpMembershipId: workerProfiles.membershipId,
+          wpSkills: workerProfiles.skills,
+          wpMaxActiveTasks: workerProfiles.maxActiveTasks,
+          wpHomeZoneId: workerProfiles.homeZoneId,
+          wpAvailable: workerProfiles.available,
+          wpShiftNotes: workerProfiles.shiftNotes,
         })
         .from(memberships)
         .innerJoin(users, eq(memberships.userId, users.id))
+        .leftJoin(workerProfiles, eq(workerProfiles.membershipId, memberships.id))
         .where(and(...conditions))
         .orderBy(desc(memberships.createdAt), desc(memberships.id))
         .limit(query.limit + 1);
 
-      return reply.send(buildTimePage(rows, query.limit));
+      const page = buildTimePage(rows, query.limit);
+      return reply.send({
+        data: page.data.map((r) => ({
+          id: r.id,
+          userId: r.userId,
+          email: r.email,
+          fullName: r.fullName,
+          phone: r.phone,
+          userStatus: r.userStatus,
+          role: r.role,
+          departmentId: r.departmentId,
+          zoneId: r.zoneId,
+          status: r.status,
+          lastLoginAt: r.lastLoginAt,
+          createdAt: r.createdAt,
+          workerProfile: r.wpMembershipId
+            ? {
+                skills: r.wpSkills ?? [],
+                maxActiveTasks: r.wpMaxActiveTasks ?? 5,
+                homeZoneId: r.wpHomeZoneId,
+                available: r.wpAvailable ?? true,
+                shiftNotes: r.wpShiftNotes,
+              }
+            : null,
+        })),
+        page: page.page,
+      });
     },
   );
 
@@ -176,7 +209,139 @@ export async function registerUserRoutes(
         departmentId: body.departmentId ?? null,
         zoneId: body.zoneId ?? null,
         expiresAt: expiresAt.toISOString(),
+        ...(env.NODE_ENV !== 'production' ? { invitePath: `/invite/${rawToken}` } : {}),
       });
+    },
+  );
+
+  app.get(
+    '/users/invitations',
+    { preHandler: [auth.requireRoles('org_admin')] },
+    async (req, reply) => {
+      const actor = req.actor!;
+      const rows = await db
+        .select({
+          id: invitations.id,
+          email: invitations.email,
+          role: invitations.role,
+          departmentId: invitations.departmentId,
+          zoneId: invitations.zoneId,
+          acceptedAt: invitations.acceptedAt,
+          expiresAt: invitations.expiresAt,
+          createdAt: invitations.createdAt,
+        })
+        .from(invitations)
+        .where(eq(invitations.organisationId, actor.orgId!))
+        .orderBy(desc(invitations.createdAt))
+        .limit(50);
+
+      const nowMs = Date.now();
+      return reply.send({
+        data: rows.map((r) => ({
+          id: r.id,
+          email: r.email,
+          role: r.role,
+          departmentId: r.departmentId,
+          zoneId: r.zoneId,
+          acceptedAt: r.acceptedAt?.toISOString() ?? null,
+          expiresAt: r.expiresAt.toISOString(),
+          createdAt: r.createdAt.toISOString(),
+          status: r.acceptedAt
+            ? 'accepted'
+            : r.expiresAt.getTime() <= nowMs
+              ? 'expired'
+              : 'pending',
+        })),
+      });
+    },
+  );
+
+  app.post(
+    '/users/invitations/:invitationId/resend',
+    { preHandler: [auth.requireRoles('org_admin')] },
+    async (req, reply) => {
+      const actor = req.actor!;
+      const orgId = actor.orgId!;
+      const invitationId = parseUuidParam(
+        (req.params as { invitationId?: string }).invitationId,
+        'invitationId',
+      );
+
+      const [existing] = await db
+        .select()
+        .from(invitations)
+        .where(and(eq(invitations.id, invitationId), eq(invitations.organisationId, orgId)))
+        .limit(1);
+
+      if (!existing) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Invitation not found.');
+      }
+      if (existing.acceptedAt) {
+        throw new AppError(409, ERROR_CODES.INVALID_TRANSITION, 'Invitation has already been accepted.');
+      }
+
+      const rawToken = generateOpaqueToken();
+      const tokenHash = sha256Hex(rawToken);
+      const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(invitations)
+          .set({ tokenHash, expiresAt })
+          .where(eq(invitations.id, invitationId));
+
+        await enqueueOutbox(tx, {
+          organisationId: orgId,
+          aggregateType: 'invitation',
+          aggregateId: invitationId,
+          eventType: 'invitation.created',
+          payload: {
+            invitationId,
+            email: existing.email,
+            role: existing.role,
+            departmentId: existing.departmentId,
+            zoneId: existing.zoneId,
+            expiresAt: expiresAt.toISOString(),
+            token: rawToken,
+            isInternal: true,
+          },
+        });
+      });
+
+      return reply.send({
+        id: invitationId,
+        expiresAt: expiresAt.toISOString(),
+        ...(env.NODE_ENV !== 'production' ? { invitePath: `/invite/${rawToken}` } : {}),
+      });
+    },
+  );
+
+  app.delete(
+    '/users/invitations/:invitationId',
+    { preHandler: [auth.requireRoles('org_admin')] },
+    async (req, reply) => {
+      const actor = req.actor!;
+      const orgId = actor.orgId!;
+      const invitationId = parseUuidParam(
+        (req.params as { invitationId?: string }).invitationId,
+        'invitationId',
+      );
+
+      const [existing] = await db
+        .select({ id: invitations.id, acceptedAt: invitations.acceptedAt })
+        .from(invitations)
+        .where(and(eq(invitations.id, invitationId), eq(invitations.organisationId, orgId)))
+        .limit(1);
+
+      if (!existing) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Invitation not found.');
+      }
+      if (existing.acceptedAt) {
+        throw new AppError(409, ERROR_CODES.INVALID_TRANSITION, 'Cannot revoke an accepted invitation.');
+      }
+
+      await db.delete(invitations).where(eq(invitations.id, invitationId));
+      return reply.status(204).send();
     },
   );
 

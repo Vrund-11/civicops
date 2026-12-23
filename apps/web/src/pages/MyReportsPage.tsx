@@ -4,6 +4,8 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { FilePlus2, Inbox, MapPin, Search } from 'lucide-react';
 import type { ReportStatus } from '@civicops/contracts';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useCurrentOrg } from '../lib/queries';
 import type { PaginatedResponse, ReportSummary } from '../lib/types';
 import { cn, formatCategory, formatRelativeTime } from '../lib/format';
 import { CategoryIcon, PriorityBadge, SlaBadge, StatusBadge } from '../components/badges';
@@ -13,21 +15,37 @@ const STATUS_FILTERS: Array<{ value: '' | ReportStatus; label: string }> = [
   { value: '', label: 'All' },
   { value: 'submitted', label: 'Submitted' },
   { value: 'triaged', label: 'Triaged' },
+  { value: 'assigned', label: 'Assigned' },
+  { value: 'accepted', label: 'Accepted' },
   { value: 'in_progress', label: 'In Progress' },
+  { value: 'blocked', label: 'Blocked' },
+  { value: 'reassignment_requested', label: 'Reassign Req.' },
   { value: 'resolved_pending_verification', label: 'Pending Verify' },
   { value: 'verified', label: 'Verified' },
   { value: 'reopened', label: 'Reopened' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'cancelled', label: 'Cancelled' },
 ];
 
 export function MyReportsPage() {
+  const { session } = useAuth();
+  const orgQuery = useCurrentOrg(Boolean(session?.organisation?.id));
+  const publicFeedEnabled = Boolean(
+    (orgQuery.data?.settings ?? orgQuery.data?.settingsJson)?.public_report_feed_enabled,
+  );
+
+  const [feedMode, setFeedMode] = useState<'mine' | 'public'>('mine');
   const [status, setStatus] = useState<'' | ReportStatus>('');
   const [search, setSearch] = useState('');
 
+  const effectiveMine = !publicFeedEnabled || feedMode === 'mine';
+
   const reportsQuery = useInfiniteQuery({
-    queryKey: ['reports', 'mine', status, search],
+    queryKey: ['reports', 'mine', effectiveMine ? 'mine' : 'public', status, search],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       api.get<PaginatedResponse<ReportSummary>>('/reports', {
+        mine: effectiveMine ? true : undefined,
         status: status || undefined,
         q: search.trim() || undefined,
         limit: 20,
@@ -41,8 +59,12 @@ export function MyReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My reports"
-        description="Track status updates, SLA targets, and resolution verification for issues you reported."
+        title={feedMode === 'public' && publicFeedEnabled ? 'Community reports' : 'My reports'}
+        description={
+          feedMode === 'public' && publicFeedEnabled
+            ? 'Anonymized civic issues across your organisation (locations rounded for privacy).'
+            : 'Track status updates, SLA targets, and resolution verification for issues you reported.'
+        }
         actions={
           <Link
             to="/reports/new"
@@ -53,6 +75,33 @@ export function MyReportsPage() {
           </Link>
         }
       />
+
+      {publicFeedEnabled && (
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="group" aria-label="Report feed scope">
+          <button
+            type="button"
+            aria-pressed={feedMode === 'mine'}
+            onClick={() => setFeedMode('mine')}
+            className={cn(
+              'min-h-[36px] rounded-lg px-4 text-xs font-bold transition',
+              feedMode === 'mine' ? 'bg-[#0369A1] text-white' : 'text-slate-600 hover:text-[#0F172A]',
+            )}
+          >
+            My reports
+          </button>
+          <button
+            type="button"
+            aria-pressed={feedMode === 'public'}
+            onClick={() => setFeedMode('public')}
+            className={cn(
+              'min-h-[36px] rounded-lg px-4 text-xs font-bold transition',
+              feedMode === 'public' ? 'bg-[#0369A1] text-white' : 'text-slate-600 hover:text-[#0F172A]',
+            )}
+          >
+            Public community feed
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter reports by status">
@@ -149,7 +198,12 @@ export function MyReportsPage() {
                     <h2 className="text-base font-bold text-[#0F172A]">{r.title}</h2>
                     <p className="flex items-center gap-1.5 text-xs text-slate-600">
                       <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                      <span className="truncate">{r.locationText}</span>
+                      <span className="truncate">
+                        {r.locationText ||
+                          (r.latitude !== null && r.longitude !== null
+                            ? `Approx. ${r.latitude.toFixed(3)}, ${r.longitude.toFixed(3)}`
+                            : 'Zone area only')}
+                      </span>
                     </p>
                   </div>
 

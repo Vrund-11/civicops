@@ -24,6 +24,7 @@ import {
 } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { withIdempotency } from '../../lib/idempotency.js';
+import { assertStaffJurisdiction, isStaffActor } from '../../lib/projection.js';
 import { parseUuidParam, type ModuleDeps } from '../../lib/context.js';
 
 export async function registerVerificationRoutes(
@@ -53,6 +54,7 @@ export async function registerVerificationRoutes(
         if (!report) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
         }
+        assertStaffJurisdiction(actor, report);
         if (report.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
             reportId,
@@ -275,6 +277,9 @@ export async function registerVerificationRoutes(
           .for('update');
         if (!report) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
+        }
+        if (isStaffActor(actor)) {
+          assertStaffJurisdiction(actor, report);
         }
         if (report.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {

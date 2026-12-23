@@ -1,7 +1,7 @@
 # CivicOps — API Contract (`/api/v1`)
 
 Reference: [civicops-prd-techspec.md](./civicops-prd-techspec.md), [DATA-MODEL.md](./DATA-MODEL.md), [SECURITY-AND-OPERATIONS.md](./SECURITY-AND-OPERATIONS.md).
-Status: **Design specification only (OpenAPI 3.1 will be generated from Zod schemas via `@fastify/swagger` at `/docs` and `/docs/json`).**
+Status: **Implemented** — OpenAPI 3.1 is generated from Zod schemas via `@fastify/swagger` at `/docs` and `/docs/json`.
 
 ## 1. Global conventions
 

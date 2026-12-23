@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Check, CheckCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { NotificationItem, NotificationPreferences, PaginatedResponse } from '../lib/types';
@@ -12,16 +12,21 @@ export function NotificationsPage() {
   const { push } = useToast();
   const [unreadOnly, setUnreadOnly] = useState(false);
 
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ['notifications', 'list'],
-    queryFn: () =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
       api.get<PaginatedResponse<NotificationItem> & { unreadCount?: number }>('/notifications', {
-        limit: 50,
+        limit: 30,
+        cursor: pageParam,
       }),
+    getNextPageParam: (last) => (last.page.hasMore ? (last.page.nextCursor ?? undefined) : undefined),
   });
 
-  const items = (query.data?.data ?? []).filter((n) => (unreadOnly ? !n.readAt : true));
-  const unreadCount = query.data?.unreadCount ?? (query.data?.data ?? []).filter((n) => !n.readAt).length;
+  const allItems = query.data?.pages.flatMap((p) => p.data) ?? [];
+  const items = allItems.filter((n) => (unreadOnly ? !n.readAt : true));
+  const unreadCount =
+    query.data?.pages[0]?.unreadCount ?? allItems.filter((n) => !n.readAt).length;
 
   const markRead = async (id: string) => {
     try {
@@ -138,6 +143,18 @@ export function NotificationsPage() {
             </div>
           ))}
         </Card>
+      )}
+
+      {query.hasNextPage && (
+        <div className="text-center">
+          <Button
+            variant="outline"
+            loading={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            Load more notifications
+          </Button>
+        </div>
       )}
     </div>
   );

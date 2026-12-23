@@ -8,6 +8,7 @@ export interface ReportAiJobPayload {
   outboxId?: string;
   organisationId: string;
   reportId: string;
+  eventType?: string;
 }
 
 export interface ReportAiDeps {
@@ -30,16 +31,19 @@ export async function handleReportAiJob(
   payload: ReportAiJobPayload,
   deps: ReportAiDeps,
 ): Promise<{ skipped: boolean; suggestionId?: string; source?: string }> {
-  const existing = await deps.pool.query<{ id: string }>(
-    `SELECT id FROM ai_suggestions
-     WHERE report_id = $1
-       AND suggestion_type = 'classification'
-       AND prompt_version = $2
-     LIMIT 1`,
-    [payload.reportId, TRIAGE_PROMPT_VERSION],
-  );
-  if (existing.rows[0]) {
-    return { skipped: true, suggestionId: existing.rows[0].id };
+  const isReopened = payload.eventType === 'report.reopened';
+  if (!isReopened) {
+    const existing = await deps.pool.query<{ id: string }>(
+      `SELECT id FROM ai_suggestions
+       WHERE report_id = $1
+         AND suggestion_type = 'classification'
+         AND prompt_version = $2
+       LIMIT 1`,
+      [payload.reportId, TRIAGE_PROMPT_VERSION],
+    );
+    if (existing.rows[0]) {
+      return { skipped: true, suggestionId: existing.rows[0].id };
+    }
   }
 
   const reportRes = await deps.pool.query<ReportRow>(
@@ -73,6 +77,22 @@ export async function handleReportAiJob(
 
   // NEVER mutate reports table; store strictly in ai_suggestions with idempotent conflict guard
   const id = randomUUID();
+  const conflictClause = isReopened
+    ? `DO UPDATE SET
+         source = EXCLUDED.source,
+         model_name = EXCLUDED.model_name,
+         suggested_category = EXCLUDED.suggested_category,
+         suggested_priority = EXCLUDED.suggested_priority,
+         safety_flag_suggested = EXCLUDED.safety_flag_suggested,
+         confidence = EXCLUDED.confidence,
+         explanation = EXCLUDED.explanation,
+         raw_output_json = EXCLUDED.raw_output_json,
+         reviewer_id = NULL,
+         review_decision = NULL,
+         reviewed_at = NULL,
+         created_at = now()`
+    : 'DO NOTHING';
+
   const insertRes = await deps.pool.query<{ id: string }>(
     `INSERT INTO ai_suggestions (
        id, organisation_id, report_id, suggestion_type, source, model_name, prompt_version,
@@ -80,7 +100,7 @@ export async function handleReportAiJob(
      ) VALUES ($1, $2, $3, 'classification', $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
      ON CONFLICT (report_id, suggestion_type, prompt_version)
        WHERE suggestion_type = 'classification'
-     DO NOTHING
+     ${conflictClause}
      RETURNING id`,
     [
       id,

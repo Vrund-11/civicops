@@ -259,9 +259,61 @@ export interface ReportDetail extends ReportSummary {
   description: string;
   attachments: ReportAttachment[];
   activeAssignment: ActiveAssignment | null;
+  completedAssignmentWorkerId?: string | null;
   aiSuggestions?: AiSuggestion[];
   canReopen?: boolean;
   withinReopenWindow?: boolean;
+}
+
+export interface MembershipListItem {
+  membershipId: string;
+  organisationId: string;
+  organisationName: string;
+  organisationSlug: string;
+  timezone: string;
+  role: OrgRole;
+  departmentId: string | null;
+  zoneId: string | null;
+  current: boolean;
+}
+
+export interface InvitationSummary {
+  id: string;
+  email: string;
+  role: OrgRole;
+  departmentId: string | null;
+  zoneId: string | null;
+  status: 'pending' | 'accepted' | 'expired';
+  acceptedAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+  invitePath?: string;
+}
+
+export interface WorkerWorkload {
+  workerId: string;
+  available: boolean;
+  maxActiveTasks: number;
+  activeCount: number;
+  completedCount: number;
+  rejectedCount: number;
+  overdueCount: number;
+  avgCompletionSeconds: number | null;
+}
+
+export interface ReportMergeRecord {
+  id: string;
+  sourceReportId: string;
+  sourceReportNumber: string | null;
+  sourceTitle: string | null;
+  canonicalReportId: string;
+  canonicalReportNumber: string | null;
+  canonicalTitle: string | null;
+  mergedBy: string;
+  mergedByName: string | null;
+  similarityScore: number | null;
+  reason: string;
+  createdAt: string;
 }
 
 export interface OrgMember {
@@ -349,6 +401,16 @@ export interface DashboardSla {
   }>;
   byPriority?: Array<{
     priority: ReportPriority;
+    onTrackCount?: number;
+    atRiskCount?: number;
+    overdueCount?: number;
+    onTrack?: number;
+    atRisk?: number;
+    overdue?: number;
+  }>;
+  byZone?: Array<{
+    zoneId: string | null;
+    zoneName: string;
     onTrackCount?: number;
     atRiskCount?: number;
     overdueCount?: number;

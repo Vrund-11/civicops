@@ -2,7 +2,7 @@
 
 Reference: [PRD.md](./PRD.md), [API-CONTRACT.md](./API-CONTRACT.md).
 Frontend stack: **React 19 + Vite + Tailwind CSS + React Router + TanStack Query + Leaflet (OpenStreetMap)**.
-Status: **Design specification only (no UI code implemented yet).**
+Status: **Implemented** — React 19 + Vite + Tailwind CSS + Leaflet SPA in `apps/web`.
 
 ## 1. Navigation & route map
 

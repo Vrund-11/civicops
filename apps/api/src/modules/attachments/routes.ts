@@ -303,46 +303,56 @@ export async function registerAttachmentRoutes(
       const reportId = parseUuidParam((req.params as { reportId?: string }).reportId, 'reportId');
       await assertCanUploadToReport(db, actor, reportId);
 
-      const filePart = await req.file();
-      if (!filePart) {
+      const maxBytes = Math.min(MAX_UPLOAD_BYTES, env.MAX_UPLOAD_BYTES);
+      let fileBuffer: Buffer | null = null;
+      let fileFilename = 'attachment';
+      let fieldStage: string | undefined;
+
+      for await (const part of req.parts()) {
+        if (part.type === 'field') {
+          if (part.fieldname === 'evidenceStage' && part.value !== undefined) {
+            fieldStage = String(part.value);
+          }
+          continue;
+        }
+        if (part.type === 'file' && !fileBuffer) {
+          fileFilename = part.filename || 'attachment';
+          try {
+            fileBuffer = await part.toBuffer();
+          } catch {
+            throw new AppError(
+              413,
+              ERROR_CODES.PAYLOAD_TOO_LARGE,
+              `Uploaded file exceeds maximum allowed size of ${maxBytes} bytes.`,
+            );
+          }
+        } else if (part.type === 'file') {
+          await part.toBuffer().catch(() => undefined);
+        }
+      }
+
+      if (!fileBuffer) {
         throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Multipart file field is required.');
       }
 
-      const maxBytes = Math.min(MAX_UPLOAD_BYTES, env.MAX_UPLOAD_BYTES);
-      let buffer: Buffer;
-      try {
-        buffer = await filePart.toBuffer();
-      } catch {
-        throw new AppError(
-          413,
-          ERROR_CODES.PAYLOAD_TOO_LARGE,
-          `Uploaded file exceeds maximum allowed size of ${maxBytes} bytes.`,
-        );
-      }
-
       const queryStage = (req.query as { evidenceStage?: string } | undefined)?.evidenceStage;
-      const fieldStageRaw = filePart.fields?.evidenceStage;
-      const fieldStage =
-        fieldStageRaw && !Array.isArray(fieldStageRaw) && 'value' in fieldStageRaw
-          ? String(fieldStageRaw.value)
-          : undefined;
       const stageParsed = EVIDENCE_STAGE_ENUM.safeParse(fieldStage ?? queryStage ?? 'initial');
       if (!stageParsed.success) {
         throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid evidenceStage.');
       }
 
-      const verified = verifyUploadBuffer(buffer, { maxBytes });
+      const verified = verifyUploadBuffer(fileBuffer, { maxBytes });
       const attachmentId = randomUUID();
       const ext = extForMime(verified.mimeType);
       const objectKey = `org/${orgId}/reports/${reportId}/${attachmentId}.${ext}`;
-      const originalFilename = sanitizeFilename(filePart.filename || 'attachment');
+      const originalFilename = sanitizeFilename(fileFilename);
 
       try {
         await s3.send(
           new PutObjectCommand({
             Bucket: env.S3_BUCKET,
             Key: objectKey,
-            Body: buffer,
+            Body: fileBuffer,
             ContentType: verified.mimeType,
             ContentLength: verified.sizeBytes,
           }),
@@ -355,32 +365,50 @@ export async function registerAttachmentRoutes(
         );
       }
 
-      const [created] = await db
-        .insert(reportAttachments)
-        .values({
-          id: attachmentId,
-          organisationId: orgId,
-          reportId,
-          objectKey,
-          originalFilename,
-          mimeType: verified.mimeType,
-          sizeBytes: verified.sizeBytes,
-          checksumSha256: verified.checksumSha256,
-          evidenceStage: stageParsed.data,
-          uploadStatus: 'verified',
-          uploadedBy: actor.userId,
-        })
-        .returning();
+      const created = await db.transaction(async (tx) => {
+        // Expire any matching stale pending presign row from fallback retry to avoid orphans
+        await tx
+          .update(reportAttachments)
+          .set({ uploadStatus: 'expired', updatedAt: new Date() })
+          .where(
+            and(
+              eq(reportAttachments.organisationId, orgId),
+              eq(reportAttachments.reportId, reportId),
+              eq(reportAttachments.uploadedBy, actor.userId),
+              eq(reportAttachments.checksumSha256, verified.checksumSha256),
+              eq(reportAttachments.uploadStatus, 'pending'),
+              isNull(reportAttachments.deletedAt),
+            ),
+          );
+
+        const [row] = await tx
+          .insert(reportAttachments)
+          .values({
+            id: attachmentId,
+            organisationId: orgId,
+            reportId,
+            objectKey,
+            originalFilename,
+            mimeType: verified.mimeType,
+            sizeBytes: verified.sizeBytes,
+            checksumSha256: verified.checksumSha256,
+            evidenceStage: stageParsed.data,
+            uploadStatus: 'verified',
+            uploadedBy: actor.userId,
+          })
+          .returning();
+        return row!;
+      });
 
       return reply.status(201).send({
-        id: created!.id,
-        uploadStatus: created!.uploadStatus,
-        mimeType: created!.mimeType,
-        sizeBytes: created!.sizeBytes,
-        checksumSha256: created!.checksumSha256,
-        evidenceStage: created!.evidenceStage,
-        originalFilename: created!.originalFilename,
-        createdAt: created!.createdAt.toISOString(),
+        id: created.id,
+        uploadStatus: created.uploadStatus,
+        mimeType: created.mimeType,
+        sizeBytes: created.sizeBytes,
+        checksumSha256: created.checksumSha256,
+        evidenceStage: created.evidenceStage,
+        originalFilename: created.originalFilename,
+        createdAt: created.createdAt.toISOString(),
       });
     },
   );

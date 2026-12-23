@@ -10,7 +10,6 @@ function collectErrors(page: Page, options?: { allowUnauth401?: boolean }) {
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text();
-      if (text.includes('tile.openstreetmap.org')) return;
       if (options?.allowUnauth401 && text.includes('status of 401')) return;
       consoleErrors.push(text);
     }

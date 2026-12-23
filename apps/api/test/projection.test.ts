@@ -161,7 +161,7 @@ describe('report visibility projection', () => {
     });
   });
 
-  it('strips activeAssignment, completionNotes, and exact location on public feed for non-owner citizen', () => {
+  it('strips activeAssignment, completionNotes, and exact location on public feed for non-owner citizen while rounding coordinates to 3 decimals', () => {
     const out = projectReportForActor(
       { ...baseReport, completionNotes: 'Internal crew fix note.' },
       { ...actorBase, userId: 'cit-stranger', role: 'citizen' },
@@ -175,8 +175,8 @@ describe('report visibility projection', () => {
     expect(out!.activeAssignment).toBeUndefined();
     expect(out!.completionNotes).toBeUndefined();
     expect(out!.locationText).toBeUndefined();
-    expect(out!.latitude).toBeUndefined();
-    expect(out!.longitude).toBeUndefined();
+    expect(out!.latitude).toBe(12.972);
+    expect(out!.longitude).toBe(77.595);
     expect(out!.zoneId).toBe('zone-1');
   });
 
@@ -216,5 +216,46 @@ describe('report visibility projection', () => {
       { isAssignedWorker: false },
     );
     expect(out).toBeNull();
+  });
+
+  it('enforces dept/zone jurisdiction for officer and supervisor while preserving null-dept visibility', () => {
+    const otherDept = projectReportForActor(
+      { ...baseReport, departmentId: 'dept-2' },
+      { ...actorBase, userId: 'off-1', role: 'officer', deptId: 'dept-1' },
+    );
+    expect(otherDept).toBeNull();
+
+    const sameDept = projectReportForActor(
+      baseReport,
+      { ...actorBase, userId: 'off-1', role: 'officer', deptId: 'dept-1', zoneId: 'zone-1' },
+    );
+    expect(sameDept).not.toBeNull();
+
+    const unassignedDept = projectReportForActor(
+      { ...baseReport, departmentId: null },
+      { ...actorBase, userId: 'off-1', role: 'officer', deptId: 'dept-1' },
+    );
+    expect(unassignedDept).not.toBeNull();
+  });
+
+  it('computes withinReopenWindow and canReopen for verified reports', () => {
+    const recentVerified = new Date(Date.now() - 2 * 86400 * 1000);
+    const expiredVerified = new Date(Date.now() - 20 * 86400 * 1000);
+
+    const openWindow = projectReportForActor(
+      { ...baseReport, status: 'verified', verifiedAt: recentVerified, reopenCount: 0 },
+      { ...actorBase, userId: 'cit-1', role: 'citizen' },
+      { orgSettings: { reopen_window_days: 7, max_reopens: 2 } },
+    );
+    expect(openWindow!.withinReopenWindow).toBe(true);
+    expect(openWindow!.canReopen).toBe(true);
+
+    const closedWindow = projectReportForActor(
+      { ...baseReport, status: 'verified', verifiedAt: expiredVerified, reopenCount: 0 },
+      { ...actorBase, userId: 'cit-1', role: 'citizen' },
+      { orgSettings: { reopen_window_days: 7, max_reopens: 2 } },
+    );
+    expect(closedWindow!.withinReopenWindow).toBe(false);
+    expect(closedWindow!.canReopen).toBe(false);
   });
 });

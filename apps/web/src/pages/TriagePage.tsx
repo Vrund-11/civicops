@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpDown,
   ClipboardCheck,
+  GitMerge,
   Inbox,
+  List,
   Map as MapIcon,
   Search,
 } from 'lucide-react';
@@ -17,8 +19,8 @@ import {
 } from '@civicops/contracts';
 import { api, isConflictError } from '../lib/api';
 import { useDepartments, useZones } from '../lib/queries';
-import type { PaginatedResponse, ReportSummary } from '../lib/types';
-import { cn, formatCategory, formatPriority, formatRelativeTime } from '../lib/format';
+import type { PaginatedResponse, ReportMergeRecord, ReportSummary } from '../lib/types';
+import { cn, formatCategory, formatDateTime, formatPriority, formatRelativeTime } from '../lib/format';
 import {
   CategoryIcon,
   PriorityBadge,
@@ -26,6 +28,7 @@ import {
   SlaBadge,
   StatusBadge,
 } from '../components/badges';
+import { LeafletMap } from '../components/LeafletMap';
 import {
   Button,
   Card,
@@ -52,6 +55,7 @@ const QUEUE_STATUS_TABS: Array<{ value: '' | ReportStatus; label: string }> = [
 ];
 
 export function TriagePage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { push } = useToast();
   const departmentsQuery = useDepartments();
@@ -60,9 +64,13 @@ export function TriagePage() {
   const [status, setStatus] = useState<'' | ReportStatus>('submitted');
   const [priority, setPriority] = useState<'' | ReportPriority>('');
   const [category, setCategory] = useState<'' | ReportCategory>('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [zoneId, setZoneId] = useState('');
   const [safetyOnly, setSafetyOnly] = useState(false);
   const [q, setQ] = useState('');
   const [sortBy, setSortBy] = useState<'createdAt' | 'priority' | 'dueAt'>('createdAt');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [mergesOpen, setMergesOpen] = useState(false);
 
   // Quick triage modal
   const [activeReport, setActiveReport] = useState<ReportSummary | null>(null);
@@ -76,19 +84,27 @@ export function TriagePage() {
   const [conflict, setConflict] = useState(false);
 
   const reportsQuery = useInfiniteQuery({
-    queryKey: ['reports', 'triage', status, priority, category, safetyOnly, q],
+    queryKey: ['reports', 'triage', status, priority, category, departmentId, zoneId, safetyOnly, q],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       api.get<PaginatedResponse<ReportSummary>>('/reports', {
         status: status || undefined,
         priority: priority || undefined,
         category: category || undefined,
+        departmentId: departmentId || undefined,
+        zoneId: zoneId || undefined,
         safetyCritical: safetyOnly ? true : undefined,
         q: q.trim() || undefined,
         limit: 30,
         cursor: pageParam,
       }),
     getNextPageParam: (last) => (last.page.hasMore ? (last.page.nextCursor ?? undefined) : undefined),
+  });
+
+  const mergesQuery = useQuery({
+    queryKey: ['reports', 'merges'],
+    enabled: mergesOpen,
+    queryFn: () => api.get<PaginatedResponse<ReportMergeRecord>>('/merges', { limit: 30 }),
   });
 
   const rows = useMemo(() => {
@@ -155,13 +171,35 @@ export function TriagePage() {
         title="Triage queue"
         description="Review incoming civic reports, confirm routing and SLA priority, and dispatch field crews."
         actions={
-          <Link
-            to="/map"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-[#0F172A] hover:bg-slate-50"
-          >
-            <MapIcon className="h-4 w-4" aria-hidden="true" />
-            Map view
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setMergesOpen(true)}>
+              <GitMerge className="h-4 w-4" aria-hidden="true" />
+              Merge log
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setViewMode((v) => (v === 'list' ? 'map' : 'list'))}
+            >
+              {viewMode === 'list' ? (
+                <>
+                  <MapIcon className="h-4 w-4" aria-hidden="true" />
+                  Map toggle
+                </>
+              ) : (
+                <>
+                  <List className="h-4 w-4" aria-hidden="true" />
+                  List toggle
+                </>
+              )}
+            </Button>
+            <Link
+              to="/map"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-[#0F172A] hover:bg-slate-50"
+            >
+              <MapIcon className="h-4 w-4" aria-hidden="true" />
+              Full map
+            </Link>
+          </div>
         }
       />
 
@@ -189,7 +227,7 @@ export function TriagePage() {
       </div>
 
       {/* Filters bar */}
-      <Card className="grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-5">
+      <Card className="grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -224,7 +262,27 @@ export function TriagePage() {
             <option key={c} value={c}>{formatCategory(c)}</option>
           ))}
         </Select>
-        <label className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-[#0F172A]">
+        <Select
+          aria-label="Filter by department"
+          value={departmentId}
+          onChange={(e) => setDepartmentId(e.target.value)}
+        >
+          <option value="">All departments</option>
+          {(departmentsQuery.data ?? []).map((d) => (
+            <option key={d.id} value={d.id}>{d.name}</option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Filter by zone"
+          value={zoneId}
+          onChange={(e) => setZoneId(e.target.value)}
+        >
+          <option value="">All zones</option>
+          {(zonesQuery.data ?? []).map((z) => (
+            <option key={z.id} value={z.id}>{z.name}</option>
+          ))}
+        </Select>
+        <label className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-[#0F172A] lg:col-span-6 lg:w-fit">
           <input
             type="checkbox"
             checked={safetyOnly}
@@ -257,6 +315,8 @@ export function TriagePage() {
                 setStatus('');
                 setPriority('');
                 setCategory('');
+                setDepartmentId('');
+                setZoneId('');
                 setSafetyOnly(false);
                 setQ('');
               }}
@@ -264,6 +324,26 @@ export function TriagePage() {
               Clear filters
             </Button>
           }
+        />
+      ) : viewMode === 'map' ? (
+        <LeafletMap
+          mode="markers"
+          clusterMarkers
+          heightClass="h-[520px]"
+          markers={rows
+            .filter((r) => r.latitude !== null && r.longitude !== null)
+            .map((r) => ({
+              id: r.id,
+              reportNumber: r.reportNumber,
+              title: r.title,
+              status: r.status,
+              priority: r.priority,
+              locationText: r.locationText,
+              latitude: r.latitude!,
+              longitude: r.longitude!,
+            }))}
+          onSelectMarker={(m) => navigate(`/reports/${m.id}`)}
+          ariaLabel="Triage queue map view"
         />
       ) : (
         <Card className="overflow-hidden">
@@ -452,6 +532,47 @@ export function TriagePage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Merge History Modal */}
+      <Modal
+        open={mergesOpen}
+        onClose={() => setMergesOpen(false)}
+        title="Duplicate merge audit log"
+        description="Chronological record of reports merged into canonical records."
+        size="lg"
+      >
+        {mergesQuery.isLoading ? (
+          <Skeleton className="h-40 w-full" />
+        ) : mergesQuery.isError ? (
+          <ErrorBanner error={mergesQuery.error} onRetry={() => void mergesQuery.refetch()} />
+        ) : (mergesQuery.data?.data.length ?? 0) === 0 ? (
+          <p className="py-6 text-center text-sm text-slate-500">No duplicate merges recorded yet.</p>
+        ) : (
+          <div className="max-h-96 space-y-2.5 overflow-y-auto">
+            {mergesQuery.data!.data.map((m) => (
+              <div key={m.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                    <Link to={`/reports/${m.sourceReportId}`} className="tabular-nums text-[#0369A1] hover:underline">
+                      {m.sourceReportNumber ?? m.sourceReportId.slice(0, 8)}
+                    </Link>
+                    <span className="text-slate-400">→</span>
+                    <Link to={`/reports/${m.canonicalReportId}`} className="tabular-nums text-[#0369A1] hover:underline">
+                      {m.canonicalReportNumber ?? m.canonicalReportId.slice(0, 8)}
+                    </Link>
+                  </div>
+                  <span className="tabular-nums text-slate-500">{formatDateTime(m.createdAt)}</span>
+                </div>
+                <p className="mt-1 text-slate-700">{m.reason}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Merged by {m.mergedByName ?? m.mergedBy}
+                  {m.similarityScore !== null ? ` · Similarity ${Math.round(m.similarityScore * 100)}%` : ''}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
     </div>
   );

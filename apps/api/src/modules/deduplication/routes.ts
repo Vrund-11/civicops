@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ERROR_CODES,
@@ -11,6 +11,7 @@ import {
   assignments,
   reportMerges,
   reports,
+  users,
 } from '../../db/schema/index.js';
 import {
   appendReportEvent,
@@ -21,7 +22,8 @@ import {
 import { AppError } from '../../lib/errors.js';
 import { computeBoundingBox, haversineDistanceMeters } from '../../lib/geo.js';
 import { withIdempotency } from '../../lib/idempotency.js';
-import { parseUuidParam, type ModuleDeps } from '../../lib/context.js';
+import { assertStaffJurisdiction } from '../../lib/projection.js';
+import { buildTimePage, parseTimeCursor, parseUuidParam, type ModuleDeps } from '../../lib/context.js';
 
 const extendedMergeSchema = mergeReportSchema.extend({
   elevateCanonicalSafetyCritical: z.boolean().optional(),
@@ -55,6 +57,7 @@ export async function registerDeduplicationRoutes(
       if (!source) {
         throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
       }
+      assertStaffJurisdiction(actor, source);
 
       const settings = await getOrgSettings(db, orgId);
       const radiusMeters = settings.duplicate_radius_meters;
@@ -215,6 +218,7 @@ export async function registerDeduplicationRoutes(
         if (!source || !canonical) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Source or canonical report not found.');
         }
+        assertStaffJurisdiction(actor, source);
 
         if (source.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Source report version changed.', {
@@ -393,6 +397,18 @@ export async function registerDeduplicationRoutes(
       const actor = req.actor!;
       const orgId = actor.orgId!;
       const query = cursorQuerySchema.parse(req.query);
+      const cursor = parseTimeCursor(query.cursor);
+
+      const conditions = [eq(reportMerges.organisationId, orgId)];
+      if (cursor) {
+        const cursorDate = new Date(cursor.t);
+        conditions.push(
+          or(
+            lt(reportMerges.createdAt, cursorDate),
+            and(eq(reportMerges.createdAt, cursorDate), lt(reportMerges.id, cursor.id)),
+          )!,
+        );
+      }
 
       const rows = await db
         .select({
@@ -400,20 +416,46 @@ export async function registerDeduplicationRoutes(
           sourceReportId: reportMerges.sourceReportId,
           canonicalReportId: reportMerges.canonicalReportId,
           mergedBy: reportMerges.mergedBy,
+          mergedByName: users.fullName,
           similarityScore: reportMerges.similarityScore,
           reason: reportMerges.reason,
           createdAt: reportMerges.createdAt,
         })
         .from(reportMerges)
-        .where(eq(reportMerges.organisationId, orgId))
-        .orderBy(desc(reportMerges.createdAt))
-        .limit(query.limit);
+        .leftJoin(users, eq(reportMerges.mergedBy, users.id))
+        .where(and(...conditions))
+        .orderBy(desc(reportMerges.createdAt), desc(reportMerges.id))
+        .limit(query.limit + 1);
+
+      const paged = buildTimePage(rows, query.limit);
+      const reportIds = Array.from(
+        new Set(paged.data.flatMap((r) => [r.sourceReportId, r.canonicalReportId])),
+      );
+      const numById = new Map<string, { reportNumber: string; title: string }>();
+      if (reportIds.length > 0) {
+        const repRows = await db
+          .select({ id: reports.id, reportNumber: reports.reportNumber, title: reports.title })
+          .from(reports)
+          .where(and(eq(reports.organisationId, orgId), inArray(reports.id, reportIds)));
+        for (const r of repRows) numById.set(r.id, { reportNumber: r.reportNumber, title: r.title });
+      }
 
       return reply.send({
-        data: rows.map((r) => ({
-          ...r,
+        data: paged.data.map((r) => ({
+          id: r.id,
+          sourceReportId: r.sourceReportId,
+          sourceReportNumber: numById.get(r.sourceReportId)?.reportNumber ?? null,
+          sourceTitle: numById.get(r.sourceReportId)?.title ?? null,
+          canonicalReportId: r.canonicalReportId,
+          canonicalReportNumber: numById.get(r.canonicalReportId)?.reportNumber ?? null,
+          canonicalTitle: numById.get(r.canonicalReportId)?.title ?? null,
+          mergedBy: r.mergedBy,
+          mergedByName: r.mergedByName ?? null,
+          similarityScore: r.similarityScore,
+          reason: r.reason,
           createdAt: r.createdAt.toISOString(),
         })),
+        page: paged.page,
       });
     },
   );

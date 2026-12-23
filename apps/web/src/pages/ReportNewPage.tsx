@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import { CATEGORY_VALUES, type ReportCategory } from '@civicops/contracts';
 import { api, newIdempotencyKey, uploadReportAttachment } from '../lib/api';
-import { cn, formatBytes, formatCategory, sha256FileHex } from '../lib/format';
+import { useAuth } from '../lib/auth';
+import { cn, formatBytes, formatCategory, roleHomePath, sha256FileHex } from '../lib/format';
 import type { PendingUpload, ReportSummary } from '../lib/types';
 import { CategoryIcon } from '../components/badges';
 import { LeafletMap } from '../components/LeafletMap';
@@ -26,27 +27,84 @@ import {
   useToast,
 } from '../components/ui';
 
+const DRAFT_STORAGE_KEY = 'civicops:report-new-draft';
+
 export function ReportNewPage() {
   const navigate = useNavigate();
+  const { role, session } = useAuth();
+  const backHref = roleHomePath(role, session?.user.platformRole);
   const { push } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [category, setCategory] = useState<ReportCategory>('streetlight');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [locationText, setLocationText] = useState('');
-  const [withoutPin, setWithoutPin] = useState(false);
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>({
-    lat: 12.9716,
-    lng: 77.5946,
-  });
-  const [latInput, setLatInput] = useState('12.9716');
-  const [lngInput, setLngInput] = useState('77.5946');
+  const loadDraft = () => {
+    try {
+      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as {
+        category?: ReportCategory;
+        requiredSkill?: string;
+        title?: string;
+        description?: string;
+        locationText?: string;
+        withoutPin?: boolean;
+        coords?: { lat: number; lng: number } | null;
+      };
+    } catch {
+      return null;
+    }
+  };
+  const initialDraft = loadDraft();
+
+  const [category, setCategory] = useState<ReportCategory>(initialDraft?.category ?? 'streetlight');
+  const [requiredSkill, setRequiredSkill] = useState(initialDraft?.requiredSkill ?? '');
+  const [title, setTitle] = useState(initialDraft?.title ?? '');
+  const [description, setDescription] = useState(initialDraft?.description ?? '');
+  const [locationText, setLocationText] = useState(initialDraft?.locationText ?? '');
+  const [withoutPin, setWithoutPin] = useState(initialDraft?.withoutPin ?? false);
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
+    initialDraft?.coords !== undefined
+      ? initialDraft.coords
+      : { lat: 12.9716, lng: 77.5946 },
+  );
+  const [latInput, setLatInput] = useState(String(coords?.lat ?? '12.9716'));
+  const [lngInput, setLngInput] = useState(String(coords?.lng ?? '77.5946'));
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [createdReport, setCreatedReport] = useState<ReportSummary | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (createdReport) return;
+    try {
+      sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          category,
+          requiredSkill,
+          title,
+          description,
+          locationText,
+          withoutPin,
+          coords,
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [category, requiredSkill, title, description, locationText, withoutPin, coords, createdReport]);
+
+  useEffect(() => {
+    const hasPendingRetries =
+      Boolean(createdReport) && uploads.some((u) => u.status === 'failed' || u.status === 'queued');
+    if (!hasPendingRetries) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [createdReport, uploads]);
 
   const syncCoords = (next: { lat: number; lng: number }) => {
     setCoords(next);
@@ -155,6 +213,7 @@ export function ReportNewPage() {
     try {
       const payload = {
         category,
+        ...(requiredSkill.trim() ? { requiredSkill: requiredSkill.trim() } : {}),
         title: title.trim(),
         description: description.trim(),
         locationText: locationText.trim(),
@@ -164,6 +223,11 @@ export function ReportNewPage() {
       const report = await api.post<ReportSummary>('/reports', payload, {
         idempotencyKey: newIdempotencyKey(),
       });
+      try {
+        sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
 
       let failedCount = 0;
       if (uploads.length > 0) {
@@ -221,7 +285,7 @@ export function ReportNewPage() {
         description="Submit a municipal service request with location details and optional photos."
         actions={
           <Link
-            to="/my-reports"
+            to={backHref}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-bold text-[#0F172A] hover:bg-slate-50"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -267,14 +331,27 @@ export function ReportNewPage() {
                     <CheckCircle2 className="h-4 w-4" /> Uploaded
                   </span>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={u.status === 'uploading'}
-                    onClick={() => retrySingleUpload(createdReport.id, u)}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Retry upload
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={u.status === 'uploading'}
+                      onClick={() => retrySingleUpload(createdReport.id, u)}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Retry upload
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-[#DC2626]"
+                      aria-label={`Remove ${u.file.name}`}
+                      onClick={() =>
+                        setUploads((prev) => prev.filter((item) => item.localId !== u.localId))
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Remove
+                    </Button>
+                  </div>
                 )}
               </li>
             ))}
@@ -345,6 +422,20 @@ export function ReportNewPage() {
               maxLength={4000}
               aria-invalid={Boolean(fieldErrors.description)}
               placeholder="Pole #14 has been completely dark for 3 nights next to the school crosswalk."
+            />
+          </Field>
+
+          <Field
+            id="rep-skill"
+            label="Required specialist skill (optional)"
+            hint="Helps auto-dispatch match certified technicians (e.g. electrical, asphalt, plumbing, drainage)."
+          >
+            <Input
+              id="rep-skill"
+              value={requiredSkill}
+              onChange={(e) => setRequiredSkill(e.target.value)}
+              maxLength={64}
+              placeholder="e.g. electrical"
             />
           </Field>
         </Card>
@@ -494,7 +585,7 @@ export function ReportNewPage() {
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Link
-            to="/my-reports"
+            to={backHref}
             className="inline-flex min-h-[48px] items-center justify-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-bold text-[#0F172A] hover:bg-slate-50"
           >
             Cancel

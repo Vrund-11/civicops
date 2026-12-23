@@ -112,3 +112,14 @@ jobs:
             sleep 1
           done
           pnpm test:e2e || (echo "=== API LOG ===" && cat /tmp/api.log && echo "=== WORKER LOG ===" && cat /tmp/worker.log && echo "=== WEB LOG ===" && cat /tmp/web.log && exit 1)
+          PERF_SEED_REPORTS=5000 pnpm db:seed:perf
+          pnpm db:explain
+          PORT=3001 RATE_LIMIT_MAX_GLOBAL=20000 node apps/api/dist/server.js > /tmp/api-k6.log 2>&1 &
+          API_K6_PID=$!
+          trap "kill $API_PID $WORKER_PID $WEB_PID $API_K6_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:3001/api/v1/health >/dev/null; then break; fi
+            sleep 1
+          done
+          docker run --rm --network host -v "$PWD/infra/k6:/scripts" grafana/k6 run --env BASE_URL=http://localhost:3001 --env DURATION=10s /scripts/smoke.js
+          docker run --rm --network host -v "$PWD/infra/k6:/scripts" grafana/k6 run --env BASE_URL=http://localhost:3001 /scripts/assign-contention.js

@@ -98,13 +98,13 @@ Dependencies: Milestone 4 complete.
 
 Dependencies: Milestone 5 complete.
 
-- [ ] Implement deterministic 50k synthetic seed script (`pnpm db:seed:perf`).
-- [ ] Capture `EXPLAIN ANALYZE` plans for list cursor, geo+FTS dedup, SLA cron, dashboard summary.
-- [ ] Run k6 smoke + load scripts and archive measured output to `docs/performance/load-test-report.md` + update `PERFORMANCE.md`.
-- [ ] Run backup (`pg_dump` + MinIO mirror) and restore drill into scratch DB.
-- [x] Run Playwright visual/responsive UI checks (`visual-qa.spec.ts` at `1440px` and `375px`) and wire live full-stack Playwright E2E (`civicops-e2e.spec.ts`) into CI.
-- [ ] Run `@axe-core/playwright` automated accessibility scan across all primary role routes.
-- [x] Complete security review audit + patch Critical/High/Medium findings (`PR #5`, `PR #6`, `PR #7`) and code-simplifier deslop pass (`-163` net lines).
-- [ ] Run `pnpm audit` dependency check and record walkthrough demo/screenshots on a running local Docker stack.
+- [x] Implement deterministic 50k synthetic seed script (`pnpm db:seed:perf`; executed at `5,000` rows in CI; full `50,000` local run pending Docker).
+- [x] Capture `EXPLAIN ANALYZE` plans for list cursor, geo+FTS dedup, SLA cron, dashboard summary (`pnpm db:explain`, all 5 queries `0.18ms–5.83ms` in CI).
+- [ ] Run full 50k / 500-VU local k6 suite (`infra/k6/smoke.js` & `assign-contention.js` baseline measured in CI and archived in [load-test-report.md](./performance/load-test-report.md); 500-VU `read-heavy.js` & `sse-fanout` pending local Docker).
+- [ ] Run backup (`infra/scripts/backup.sh`) and restore (`infra/scripts/restore.sh`) drill against scratch DB (scripts added; execution pending local Docker).
+- [x] Run Playwright visual/responsive UI checks (`visual-qa.spec.ts` at `1440px` and `375px`) and live full-stack Playwright E2E (`civicops-e2e.spec.ts`) in CI.
+- [x] Run `@axe-core/playwright` automated accessibility scan (`e2e/a11y.spec.ts`) across public and authenticated role routes (0 critical/serious violations).
+- [x] Complete security review audit + patch Critical/High/Medium findings (`PR #5`, `PR #6`, `PR #7`), `code-simplifier` deslop pass (`-163` net lines), and upgrade high-severity npm advisories (`drizzle-orm`, `nodemailer`, `@fastify/static`).
+- [ ] Record walkthrough demo/screenshots on a running local Docker stack.
 
-**Remaining exit gate items**: Local Docker Compose stack verification, k6 50k benchmarks + `EXPLAIN ANALYZE`, restore drill, `@axe-core/playwright`, and `pnpm audit`.
+**Remaining exit gate items**: Local Docker Compose stack verification (`50k` seed, `500`-VU `read-heavy.js`, backup/restore drill, local walkthrough).

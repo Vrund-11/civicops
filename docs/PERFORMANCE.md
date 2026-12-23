@@ -2,8 +2,8 @@
 
 Reference: [00-build-playbook.md](../../00-build-playbook.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [DATA-MODEL.md](./DATA-MODEL.md).
 
-> **HONEST STATUS: ALL FIGURES BELOW ARE TARGETS (UNMEASURED).**
-> Application code, seed scripts, and k6 benchmarks have NOT been built or executed yet. Do NOT cite any target below as an achieved result or resume metric until measured output is saved to `docs/performance/load-test-report.md`.
+> **HONEST STATUS: CI smoke & contention baselines (5,000 perf rows) measured in [load-test-report.md](./performance/load-test-report.md); full 50,000-row / 500-VU / 500-SSE targets below remain UNMEASURED.**
+> Do NOT cite unmeasured targets below as achieved results. See [load-test-report.md](./performance/load-test-report.md) for exact observed CI numbers (`smoke.js`: `67.96 req/s`, `p95=13.15ms`, `0%` errors; `assign-contention.js`: `21/21` checks, `1` winner + `19` `409`s).
 
 ## 1. Portfolio validation targets (UNMEASURED)
 

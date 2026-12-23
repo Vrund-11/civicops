@@ -95,7 +95,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         ? {
             directives: {
               defaultSrc: ["'self'"],
-              imgSrc: ["'self'", 'data:', 'https://tile.openstreetmap.org', env.S3_PUBLIC_ENDPOINT],
+              imgSrc: [
+                "'self'",
+                'data:',
+                'https://tile.openstreetmap.org',
+                'https://tile.openstreetmap.de',
+                env.S3_PUBLIC_ENDPOINT,
+              ],
               connectSrc: ["'self'", env.S3_PUBLIC_ENDPOINT],
             },
           }

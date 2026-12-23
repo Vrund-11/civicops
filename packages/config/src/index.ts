@@ -62,6 +62,9 @@ const envSchema = z
     RATE_LIMIT_MAX_AUTH: z.coerce.number().int().min(1).max(1000).default(10),
     TRUST_PROXY: boolString.default(false),
 
+    VITE_TILE_URL: z.string().min(1).default('https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
+    VITE_TILE_ATTRIBUTION: z.string().min(1).default('© OpenStreetMap contributors'),
+
     SEED_DEMO_PASSWORD: z.string().min(8).default(DEV_SEED_PASSWORD_SENTINEL),
   })
   .superRefine((cfg, ctx) => {

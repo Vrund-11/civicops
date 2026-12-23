@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { api, newIdempotencyKey } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import type { PaginatedResponse, ReportDetail, ReportSummary } from '../lib/types';
+import type { PaginatedResponse, ReportAttachment, ReportDetail, ReportSummary } from '../lib/types';
 import { formatCategory, formatDateTime, safeHttpUrl } from '../lib/format';
 import { PriorityBadge, SafetyCriticalBadge, SlaBadge, StatusBadge } from '../components/badges';
 import {
@@ -24,6 +24,57 @@ import {
   Textarea,
   useToast,
 } from '../components/ui';
+
+function AttachmentPreview({
+  reportId,
+  att,
+  onOpen,
+}: {
+  reportId: string;
+  att: ReportAttachment;
+  onOpen: (id: string) => void;
+}) {
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .get<{ url?: string; downloadUrl?: string }>(
+        `/reports/${reportId}/attachments/${att.id}/download`,
+      )
+      .then((res) => {
+        if (!active) return;
+        const safe = safeHttpUrl(res.downloadUrl ?? res.url);
+        if (safe) setThumbUrl(safe);
+      })
+      .catch(() => {
+        if (active) setImgFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reportId, att.id]);
+
+  return (
+    <li className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      {thumbUrl && !imgFailed && (
+        <img
+          src={thumbUrl}
+          alt={att.originalFilename}
+          onError={() => setImgFailed(true)}
+          className="h-36 w-full object-cover bg-slate-100"
+        />
+      )}
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        <span className="truncate text-xs font-bold text-slate-800">{att.originalFilename}</span>
+        <Button size="sm" variant="ghost" onClick={() => onOpen(att.id)}>
+          Open
+        </Button>
+      </div>
+    </li>
+  );
+}
 
 function VerifyEvidenceCard({
   reportSummary,
@@ -46,8 +97,8 @@ function VerifyEvidenceCard({
   const detail = detailQuery.data;
   const initialPhotos = (detail?.attachments ?? []).filter((a) => a.evidenceStage === 'initial');
   const completionPhotos = (detail?.attachments ?? []).filter((a) => a.evidenceStage === 'completion');
-  const isSelfWorker =
-    detail?.activeAssignment?.workerId && session?.user.id === detail.activeAssignment.workerId;
+  const completerWorkerId = detail?.completedAssignmentWorkerId ?? detail?.activeAssignment?.workerId;
+  const isSelfWorker = Boolean(completerWorkerId && session?.user.id === completerWorkerId);
 
   const submitDecision = async (decision: 'verify' | 'reject_fix', note?: string) => {
     setBusy(true);
@@ -137,12 +188,14 @@ function VerifyEvidenceCard({
           {initialPhotos.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">No initial photos submitted</p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="grid gap-2.5 sm:grid-cols-2">
               {initialPhotos.map((att) => (
-                <li key={att.id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border border-slate-200">
-                  <span className="truncate text-xs font-bold text-slate-800">{att.originalFilename}</span>
-                  <Button size="sm" variant="ghost" onClick={() => void openPhoto(att.id)}>View</Button>
-                </li>
+                <AttachmentPreview
+                  key={att.id}
+                  reportId={reportSummary.id}
+                  att={att}
+                  onOpen={(id) => void openPhoto(id)}
+                />
               ))}
             </ul>
           )}
@@ -156,12 +209,14 @@ function VerifyEvidenceCard({
           {completionPhotos.length === 0 ? (
             <p className="py-6 text-center text-xs text-emerald-800/70">No completion photos attached</p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="grid gap-2.5 sm:grid-cols-2">
               {completionPhotos.map((att) => (
-                <li key={att.id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border border-emerald-200">
-                  <span className="truncate text-xs font-bold text-slate-800">{att.originalFilename}</span>
-                  <Button size="sm" variant="ghost" onClick={() => void openPhoto(att.id)}>View</Button>
-                </li>
+                <AttachmentPreview
+                  key={att.id}
+                  reportId={reportSummary.id}
+                  att={att}
+                  onOpen={(id) => void openPhoto(id)}
+                />
               ))}
             </ul>
           )}

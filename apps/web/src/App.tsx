@@ -231,7 +231,7 @@ export function App() {
                   path="/admin/departments"
                   element={
                     <ShellRoute>
-                      <RequireRole roles={['org_admin']}>
+                      <RequireRole roles={['org_admin', 'supervisor']}>
                         <AdminDepartmentsPage />
                       </RequireRole>
                     </ShellRoute>

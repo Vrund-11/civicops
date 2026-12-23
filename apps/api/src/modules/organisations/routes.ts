@@ -9,7 +9,15 @@ import {
   orgSettingsSchema,
   updateOrgSchema,
 } from '@civicops/contracts';
-import { DEFAULT_ORG_SETTINGS, organisations } from '../../db/schema/index.js';
+import {
+  DEFAULT_ORG_SETTINGS,
+  invitations,
+  memberships,
+  organisations,
+  users,
+} from '../../db/schema/index.js';
+import { enqueueOutbox } from '../../lib/audit.js';
+import { generateOpaqueToken, hashPassword, sha256Hex } from '../../lib/crypto.js';
 import { AppError, isPgErrorCode } from '../../lib/errors.js';
 import {
   buildTimePage,
@@ -35,7 +43,7 @@ function isValidTimeZone(tz: string): boolean {
 
 export async function registerOrganisationRoutes(
   app: FastifyInstance,
-  { db, auth }: ModuleDeps,
+  { db, env, auth }: ModuleDeps,
 ): Promise<void> {
   app.get('/organisations/current', { preHandler: [auth.requireAuth] }, async (req, reply) => {
     const actor = req.actor!;
@@ -193,29 +201,124 @@ export async function registerOrganisationRoutes(
       }
 
       try {
-        const [created] = await db
-          .insert(organisations)
-          .values({
-            id: randomUUID(),
-            name: body.name.trim(),
-            slug: body.slug,
-            timezone: body.timezone,
-            status: 'active',
-            settingsJson: DEFAULT_ORG_SETTINGS,
-          })
-          .returning({
-            id: organisations.id,
-            name: organisations.name,
-            slug: organisations.slug,
-            timezone: organisations.timezone,
-            status: organisations.status,
-            settingsJson: organisations.settingsJson,
-            createdAt: organisations.createdAt,
-            updatedAt: organisations.updatedAt,
-          });
+        const result = await db.transaction(async (tx) => {
+          const orgId = randomUUID();
+          const [created] = await tx
+            .insert(organisations)
+            .values({
+              id: orgId,
+              name: body.name.trim(),
+              slug: body.slug,
+              timezone: body.timezone,
+              status: 'active',
+              settingsJson: DEFAULT_ORG_SETTINGS,
+            })
+            .returning({
+              id: organisations.id,
+              name: organisations.name,
+              slug: organisations.slug,
+              timezone: organisations.timezone,
+              status: organisations.status,
+              settingsJson: organisations.settingsJson,
+              createdAt: organisations.createdAt,
+              updatedAt: organisations.updatedAt,
+            });
 
-        return reply.status(201).send(created);
+          let bootstrapResult: Record<string, unknown> | undefined;
+          if (body.bootstrapAdmin) {
+            const email = body.bootstrapAdmin.email.trim().toLowerCase();
+            const fullName = body.bootstrapAdmin.fullName.trim();
+
+            if (body.bootstrapAdmin.password) {
+              const [existingUser] = await tx
+                .select()
+                .from(users)
+                .where(and(eq(users.email, email), isNull(users.deletedAt)))
+                .limit(1);
+
+              if (existingUser?.platformRole === 'platform_admin') {
+                throw new AppError(
+                  403,
+                  ERROR_CODES.FORBIDDEN,
+                  'Platform admin accounts cannot hold org memberships.',
+                );
+              }
+
+              const userId = existingUser?.id ?? randomUUID();
+              if (!existingUser) {
+                const passwordHash = await hashPassword(body.bootstrapAdmin.password);
+                await tx.insert(users).values({
+                  id: userId,
+                  email,
+                  passwordHash,
+                  fullName,
+                  platformRole: 'none',
+                  status: 'active',
+                });
+              }
+
+              const membershipId = randomUUID();
+              await tx.insert(memberships).values({
+                id: membershipId,
+                organisationId: orgId,
+                userId,
+                role: 'org_admin',
+                status: 'active',
+              });
+              bootstrapResult = {
+                mode: 'created',
+                userId,
+                membershipId,
+                email,
+                role: 'org_admin',
+              };
+            } else {
+              const rawToken = generateOpaqueToken();
+              const inviteId = randomUUID();
+              const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+              await tx.insert(invitations).values({
+                id: inviteId,
+                organisationId: orgId,
+                email,
+                role: 'org_admin',
+                tokenHash: sha256Hex(rawToken),
+                invitedBy: req.actor!.userId,
+                expiresAt,
+              });
+              await enqueueOutbox(tx, {
+                organisationId: orgId,
+                aggregateType: 'invitation',
+                aggregateId: inviteId,
+                eventType: 'invitation.created',
+                payload: {
+                  invitationId: inviteId,
+                  email,
+                  role: 'org_admin',
+                  expiresAt: expiresAt.toISOString(),
+                  token: rawToken,
+                  isInternal: true,
+                },
+              });
+              bootstrapResult = {
+                mode: 'invited',
+                invitationId: inviteId,
+                email,
+                role: 'org_admin',
+                expiresAt: expiresAt.toISOString(),
+                ...(env.NODE_ENV !== 'production' ? { invitePath: `/invite/${rawToken}` } : {}),
+              };
+            }
+          }
+
+          return {
+            ...created!,
+            ...(bootstrapResult ? { bootstrapAdmin: bootstrapResult } : {}),
+          };
+        });
+
+        return reply.status(201).send(result);
       } catch (err) {
+        if (err instanceof AppError) throw err;
         if (isPgErrorCode(err, '23505')) {
           throw new AppError(409, ERROR_CODES.DUPLICATE_SLUG, 'Organisation slug already exists.');
         }

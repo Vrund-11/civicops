@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { SENTINEL_UUID } from '@civicops/config';
+import { z } from 'zod';
 import {
   assignments,
   dailyMetrics,
@@ -51,7 +52,7 @@ async function writeRedisCache(
 
 export async function registerAnalyticsRoutes(
   app: FastifyInstance,
-  { db, redis, auth }: ModuleDeps,
+  { db, env, redis, auth }: ModuleDeps,
 ): Promise<void> {
   app.get(
     '/dashboard/summary',
@@ -241,6 +242,7 @@ export async function registerAnalyticsRoutes(
           zoneName: zones.name,
           overdueCount: sql<number>`count(*) FILTER (WHERE ${reports.dueAt} < now())::int`,
           atRiskCount: sql<number>`count(*) FILTER (WHERE ${reports.dueAt} >= now() AND ${reports.dueAt} <= now() + interval '4 hours')::int`,
+          onTrackCount: sql<number>`count(*) FILTER (WHERE ${reports.dueAt} > now() + interval '4 hours')::int`,
         })
         .from(reports)
         .leftJoin(zones, eq(reports.zoneId, zones.id))
@@ -349,6 +351,54 @@ export async function registerAnalyticsRoutes(
         `${stats.slaBreachedCount} open reports past SLA deadline.`,
         `${stats.reopenedCount} reopened reports and ${stats.duplicateCount} duplicate merges recorded.`,
       ];
+
+      if (env.AI_ENABLED) {
+        try {
+          const endpoint = `${env.OLLAMA_BASE_URL.replace(/\/+$/, '')}/api/chat`;
+          const aiRes = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              model: env.OLLAMA_MODEL,
+              stream: false,
+              format: 'json',
+              options: { temperature: 0.2 },
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'Summarize municipal daily aggregate counts into concise JSON {"summary": string, "bullets": string[]} with 2-4 bullet points. Use only provided numbers.',
+                },
+                { role: 'user', content: JSON.stringify(stats) },
+              ],
+            }),
+            signal: AbortSignal.timeout(env.OLLAMA_TIMEOUT_MS),
+          });
+          if (aiRes.ok) {
+            const raw = (await aiRes.json()) as { message?: { content?: string } };
+            if (typeof raw.message?.content === 'string') {
+              const parsed = z
+                .object({
+                  summary: z.string().min(10).max(1000),
+                  bullets: z.array(z.string().min(5).max(300)).min(1).max(6).optional(),
+                })
+                .safeParse(JSON.parse(raw.message.content));
+              if (parsed.success) {
+                return reply.send({
+                  source: 'ollama',
+                  modelName: env.OLLAMA_MODEL,
+                  metricDate: stats.metricDate,
+                  stats,
+                  summary: parsed.data.summary,
+                  bullets: parsed.data.bullets ?? bullets,
+                });
+              }
+            }
+          }
+        } catch {
+          // Graceful fallback to deterministic SQL template
+        }
+      }
 
       return reply.send({
         source: 'deterministic_sql_template',

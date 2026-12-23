@@ -255,8 +255,8 @@ export async function uploadReportAttachment(
     return { id: presign.attachmentId };
   } catch {
     const fd = new FormData();
-    fd.append('file', file);
     fd.append('evidenceStage', evidenceStage);
+    fd.append('file', file);
     return api.uploadMultipart<{ id: string }>(`/reports/${reportId}/attachments`, fd);
   }
 }

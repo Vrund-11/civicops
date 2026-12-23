@@ -22,6 +22,7 @@ import {
   listReportsQuerySchema,
   reasonActionSchema,
   triageReportSchema,
+  updateReportSchema,
   type OrgRole,
   type OrgSettings,
   type ReportStatus,
@@ -57,6 +58,7 @@ import {
 import { withIdempotency } from '../../lib/idempotency.js';
 import {
   PUBLIC_FEED_STATUSES,
+  assertStaffJurisdiction,
   canActorViewReport,
   isStaffActor,
   projectReportForActor,
@@ -341,7 +343,7 @@ export async function registerReportRoutes(
     const conditions = [eq(reports.organisationId, orgId), isNull(reports.deletedAt)];
 
     if (actor.role === 'citizen') {
-      if (!settings?.public_report_feed_enabled) {
+      if (query.mine || !settings?.public_report_feed_enabled) {
         conditions.push(eq(reports.reporterId, actor.userId));
       } else {
         conditions.push(
@@ -360,6 +362,15 @@ export async function registerReportRoutes(
             AND a.worker_id = ${actor.userId}
         )`,
       );
+    } else if (actor.role === 'officer' || actor.role === 'supervisor') {
+      if (actor.deptId) {
+        conditions.push(
+          or(eq(reports.departmentId, actor.deptId), isNull(reports.departmentId))!,
+        );
+      }
+      if (actor.zoneId) {
+        conditions.push(or(eq(reports.zoneId, actor.zoneId), isNull(reports.zoneId))!);
+      }
     }
 
     if (query.status) conditions.push(eq(reports.status, query.status));
@@ -531,6 +542,23 @@ export async function registerReportRoutes(
       .orderBy(desc(assignments.createdAt))
       .limit(1);
 
+    const [latestCompleted] = staff
+      ? await db
+          .select({ workerId: assignments.workerId })
+          .from(assignments)
+          .where(
+            and(
+              eq(assignments.organisationId, orgId),
+              eq(assignments.reportId, reportId),
+              eq(assignments.status, 'completed'),
+            ),
+          )
+          .orderBy(desc(assignments.completedAt), desc(assignments.createdAt))
+          .limit(1)
+      : [undefined];
+
+    const orgSettings = await getOrgSettings(db, orgId);
+
     const attachmentRows = await db
       .select({
         id: reportAttachments.id,
@@ -622,6 +650,8 @@ export async function registerReportRoutes(
         createdAt: s.createdAt.toISOString(),
       })),
       canonicalReport: canonicalRow,
+      completedAssignmentWorkerId: latestCompleted?.workerId ?? null,
+      orgSettings,
       isAssignedWorker,
       publicFeedEnabled,
       mergedSourceCitizenViewingCanonical,
@@ -632,6 +662,167 @@ export async function registerReportRoutes(
     }
     return reply.send(projected);
   });
+
+  app.patch(
+    '/reports/:reportId',
+    { preHandler: [auth.requireRoles('citizen', 'officer', 'supervisor', 'org_admin')] },
+    async (req, reply) => {
+      const actor = req.actor!;
+      const orgId = actor.orgId!;
+      const reportId = parseUuidParam((req.params as { reportId?: string }).reportId, 'reportId');
+      const body = updateReportSchema.parse(req.body);
+      const staff = isStaffActor(actor);
+
+      const txResult = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select()
+          .from(reports)
+          .where(
+            and(
+              eq(reports.id, reportId),
+              eq(reports.organisationId, orgId),
+              isNull(reports.deletedAt),
+            ),
+          )
+          .for('update');
+
+        if (!current) {
+          throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
+        }
+
+        if (staff) {
+          assertStaffJurisdiction(actor, current);
+          if (['verified', 'rejected', 'cancelled'].includes(current.status)) {
+            throw new AppError(
+              409,
+              ERROR_CODES.INVALID_TRANSITION,
+              `Cannot edit report in terminal status "${current.status}".`,
+            );
+          }
+        } else {
+          if (current.reporterId !== actor.userId) {
+            throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Only the reporter can edit this report.');
+          }
+          if (current.status !== 'submitted') {
+            throw new AppError(
+              409,
+              ERROR_CODES.INVALID_TRANSITION,
+              'Citizens may only edit reports while in "submitted" status.',
+            );
+          }
+        }
+
+        if (current.version !== body.expectedVersion) {
+          throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
+            reportId,
+            expectedVersion: body.expectedVersion,
+            currentVersion: current.version,
+          });
+        }
+
+        const nextLat = body.latitude === undefined ? current.latitude : body.latitude;
+        const nextLng = body.longitude === undefined ? current.longitude : body.longitude;
+        const coordsChanged =
+          body.latitude !== undefined &&
+          (body.latitude !== current.latitude || body.longitude !== current.longitude);
+
+        let nextZoneId = current.zoneId;
+        if (coordsChanged) {
+          nextZoneId =
+            nextLat !== null && nextLng !== null
+              ? await findMatchingZoneId(tx, orgId, nextLat, nextLng)
+              : null;
+        }
+
+        const nextCategory = body.category ?? current.category;
+        let nextDepartmentId = current.departmentId;
+        if (!staff && body.category && body.category !== current.category) {
+          nextDepartmentId = await findMatchingDepartmentId(tx, orgId, nextCategory);
+        }
+
+        const now = new Date();
+        const [updated] = await tx
+          .update(reports)
+          .set({
+            category: nextCategory,
+            departmentId: nextDepartmentId,
+            requiredSkill:
+              body.requiredSkill === undefined
+                ? current.requiredSkill
+                : body.requiredSkill?.trim() ?? null,
+            title: body.title?.trim() ?? current.title,
+            description: body.description?.trim() ?? current.description,
+            locationText: body.locationText?.trim() ?? current.locationText,
+            latitude: nextLat,
+            longitude: nextLng,
+            zoneId: nextZoneId,
+            version: current.version + 1,
+            updatedAt: now,
+          })
+          .where(and(eq(reports.id, reportId), eq(reports.version, current.version)))
+          .returning();
+
+        const eventType = coordsChanged ? 'report.updated_location' : 'report.updated';
+        const ev = await appendReportEvent(tx, {
+          organisationId: orgId,
+          reportId,
+          actorId: actor.userId,
+          eventType,
+          fromStatus: current.status,
+          toStatus: current.status,
+          isInternal: false,
+          metadata: {
+            coordsChanged,
+            zoneId: nextZoneId,
+          },
+        });
+
+        if (coordsChanged) {
+          await enqueueOutbox(tx, {
+            organisationId: orgId,
+            aggregateType: 'report',
+            aggregateId: reportId,
+            eventType: 'report.updated_location',
+            payload: {
+              reportId,
+              reportNumber: updated!.reportNumber,
+              latitude: nextLat,
+              longitude: nextLng,
+              zoneId: nextZoneId,
+              sourceEventId: ev.id,
+            },
+          });
+        }
+
+        return { updated: updated!, ev, eventType };
+      });
+
+      await publishSseEventBestEffort(redis, {
+        seq: txResult.ev.seq,
+        eventType: txResult.eventType,
+        reportId,
+        organisationId: orgId,
+        status: txResult.updated.status as ReportStatus,
+        isInternal: false,
+        createdAt: txResult.ev.createdAt.toISOString(),
+      });
+
+      return reply.send({
+        id: txResult.updated.id,
+        category: txResult.updated.category,
+        requiredSkill: txResult.updated.requiredSkill,
+        title: txResult.updated.title,
+        description: txResult.updated.description,
+        locationText: txResult.updated.locationText,
+        latitude: txResult.updated.latitude,
+        longitude: txResult.updated.longitude,
+        departmentId: txResult.updated.departmentId,
+        zoneId: txResult.updated.zoneId,
+        version: txResult.updated.version,
+        updatedAt: txResult.updated.updatedAt.toISOString(),
+      });
+    },
+  );
 
   app.patch(
     '/reports/:reportId/triage',
@@ -658,6 +849,7 @@ export async function registerReportRoutes(
         if (!current) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
         }
+        assertStaffJurisdiction(actor, current);
 
         if (current.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
@@ -856,6 +1048,7 @@ export async function registerReportRoutes(
         if (!current) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
         }
+        assertStaffJurisdiction(actor, current);
         if (current.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {
             reportId,
@@ -955,6 +1148,9 @@ export async function registerReportRoutes(
           .for('update');
         if (!current) {
           throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
+        }
+        if (isStaffActor(actor)) {
+          assertStaffJurisdiction(actor, current);
         }
         if (current.version !== body.expectedVersion) {
           throw new AppError(409, ERROR_CODES.VERSION_CONFLICT, 'Report version has changed.', {

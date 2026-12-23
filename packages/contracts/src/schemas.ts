@@ -109,7 +109,23 @@ export const createPlatformOrgSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9-]+$/),
   timezone: z.string().min(1).max(64).default('UTC'),
+  bootstrapAdmin: z
+    .object({
+      email: z.string().email().max(255),
+      fullName: z.string().min(1).max(120),
+      password: z.string().min(10).max(128).optional(),
+    })
+    .optional(),
 });
+
+export const switchOrganisationSchema = z
+  .object({
+    organisationId: uuidSchema.optional(),
+    organisationSlug: z.string().min(2).max(64).optional(),
+  })
+  .refine((d) => Boolean(d.organisationId || d.organisationSlug), {
+    message: 'organisationId or organisationSlug is required.',
+  });
 
 // Users / Memberships
 export const inviteUserSchema = z.object({
@@ -198,6 +214,7 @@ export const listReportsQuerySchema = cursorQuerySchema.extend({
   departmentId: uuidSchema.optional(),
   zoneId: uuidSchema.optional(),
   safetyCritical: z.coerce.boolean().optional(),
+  mine: z.coerce.boolean().optional(),
   q: z.string().max(200).optional(),
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
@@ -205,6 +222,32 @@ export const listReportsQuerySchema = cursorQuerySchema.extend({
   nearLng: z.coerce.number().min(-180).max(180).optional(),
   radiusMeters: z.coerce.number().min(10).max(50000).optional(),
 });
+
+export const updateReportSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    category: CATEGORY_ENUM.optional(),
+    requiredSkill: z.string().min(1).max(64).nullable().optional(),
+    title: z.string().min(4).max(160).optional(),
+    description: z.string().min(10).max(4000).optional(),
+    locationText: z.string().min(4).max(300).optional(),
+    latitude: z.number().min(-90).max(90).nullable().optional(),
+    longitude: z.number().min(-180).max(180).nullable().optional(),
+  })
+  .refine((d) => (d.latitude === undefined) === (d.longitude === undefined), {
+    message: 'latitude and longitude must both be provided or both omitted.',
+    path: ['latitude'],
+  })
+  .refine(
+    (d) =>
+      (d.latitude === null && d.longitude === null) ||
+      (d.latitude !== null && d.longitude !== null) ||
+      (d.latitude === undefined && d.longitude === undefined),
+    {
+      message: 'latitude and longitude must both be null or both be numbers.',
+      path: ['latitude'],
+    },
+  );
 
 export const triageReportSchema = z.object({
   expectedVersion: z.number().int().min(1),
@@ -237,6 +280,7 @@ export const mergeReportSchema = z.object({
   canonicalReportId: uuidSchema,
   expectedVersion: z.number().int().min(1),
   reason: z.string().min(5).max(1000),
+  elevateCanonicalSafetyCritical: z.boolean().optional(),
 });
 
 // Attachments

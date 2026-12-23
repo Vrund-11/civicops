@@ -642,4 +642,94 @@ describe.skipIf(!pgReachable)('core api workflow & concurrency (live PostgreSQL)
     expect(summary.status).toBe(200);
     expect(typeof summary.body.openCount).toBe('number');
   });
+
+  it('supports PATCH /reports/:id for citizen edits and officer coordinate pinning, plus supervisor SLA rule edits', async () => {
+    const rep = await request(app.server)
+      .post('/api/v1/reports')
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.citA!])
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        category: 'streetlight',
+        title: 'Address-only lamp report',
+        description: 'Submitted without GPS pin so officer can pin it later.',
+        locationText: '12 Pine St',
+      });
+    expect(rep.status).toBe(201);
+    const repId = rep.body.id as string;
+
+    const citEdit = await request(app.server)
+      .patch(`/api/v1/reports/${repId}`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.citA!])
+      .send({
+        expectedVersion: 1,
+        title: 'Address-only lamp report updated',
+        requiredSkill: 'electrical',
+      });
+    expect(citEdit.status).toBe(200);
+    expect(citEdit.body.version).toBe(2);
+    expect(citEdit.body.requiredSkill).toBe('electrical');
+
+    const offPin = await request(app.server)
+      .patch(`/api/v1/reports/${repId}`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.offA!])
+      .send({
+        expectedVersion: 2,
+        latitude: 12.9716,
+        longitude: 77.5946,
+      });
+    expect(offPin.status).toBe(200);
+    expect(offPin.body.zoneId).toBe(zoneAId);
+    expect(offPin.body.version).toBe(3);
+
+    // Supervisor can update SLA rules on department, but cannot rename department
+    const supSla = await request(app.server)
+      .patch(`/api/v1/departments/${deptAId}`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.supA!])
+      .send({ slaRules: { low_hours: 120, medium_hours: 48, high_hours: 12, critical_hours: 4 } });
+    expect(supSla.status).toBe(200);
+
+    const supRename = await request(app.server)
+      .patch(`/api/v1/departments/${deptAId}`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.supA!])
+      .send({ name: 'Should fail' });
+    expect(supRename.status).toBe(403);
+  });
+
+  it('parses multipart evidenceStage regardless of field order relative to file', async () => {
+    const rep = await request(app.server)
+      .post('/api/v1/reports')
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.citA!])
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        category: 'streetlight',
+        title: 'Multipart stage order test',
+        description: 'Testing multipart field order with completion stage after file.',
+        locationText: '99 Oak Blvd',
+      });
+    expect(rep.status).toBe(201);
+    const repId = rep.body.id as string;
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    );
+
+    const upload = await request(app.server)
+      .post(`/api/v1/reports/${repId}/attachments`)
+      .set('Origin', env.APP_ORIGIN)
+      .set('Cookie', [cookies.citA!])
+      .attach('file', pngBytes, { filename: 'proof.png', contentType: 'image/png' })
+      .field('evidenceStage', 'completion');
+    if (upload.status === 201) {
+      expect(upload.body.evidenceStage).toBe('completion');
+    } else {
+      // MinIO offline in local test env returns 503 ATTACHMENT_STORAGE_UNAVAILABLE
+      expect(upload.status).toBe(503);
+    }
+  });
 });

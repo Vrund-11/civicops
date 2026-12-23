@@ -1,7 +1,7 @@
 # CivicOps — Product Requirements Document (Condensed)
 
 Source of truth: [civicops-prd-techspec.md](./civicops-prd-techspec.md). Precedence and constraints: [ANTIGRAVITY-INSTRUCTIONS.md](../../ANTIGRAVITY-INSTRUCTIONS.md), [00-build-playbook.md](../../00-build-playbook.md).
-Status: **Design specification only (no application code implemented).**
+Status: **Implemented and verified** — see [IMPLEMENTATION-PLAN.md](./IMPLEMENTATION-PLAN.md) and [GAP-AUDIT-AND-REMEDIATION.md](./GAP-AUDIT-AND-REMEDIATION.md).
 
 ## 1. Problem & goals
 

@@ -3,6 +3,7 @@ import type { Logger } from 'pino';
 
 export interface CleanupResult {
   expiredAttachments: number;
+  deletedS3Objects: number;
   deletedIdempotencyKeys: number;
   deletedRefreshSessions: number;
   deletedNotifications: number;
@@ -10,14 +11,42 @@ export interface CleanupResult {
   deletedOutboxEvents: number;
 }
 
-export async function handleCleanupJob(pool: Pool, logger: Logger): Promise<CleanupResult> {
-  // 1. Expire pending report_attachments > 24h old
-  const attachRes = await pool.query(
+export interface CleanupOptions {
+  deleteObject?: (objectKey: string) => Promise<void>;
+}
+
+export async function handleCleanupJob(
+  pool: Pool,
+  logger: Logger,
+  options: CleanupOptions = {},
+): Promise<CleanupResult> {
+  // 1. Expire pending report_attachments > 24h old and delete unconfirmed S3 objects
+  const attachRes = await pool.query<{ object_key: string }>(
     `UPDATE report_attachments
      SET upload_status = 'expired', updated_at = now()
      WHERE upload_status = 'pending'
-       AND created_at < now() - interval '24 hours'`,
+       AND created_at < now() - interval '24 hours'
+     RETURNING object_key`,
   );
+
+  let deletedS3Objects = 0;
+  if (options.deleteObject && Array.isArray(attachRes.rows)) {
+    for (const row of attachRes.rows) {
+      if (!row.object_key) continue;
+      try {
+        await options.deleteObject(row.object_key);
+        deletedS3Objects += 1;
+      } catch (err) {
+        logger.warn(
+          {
+            objectKey: row.object_key,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          'failed to delete expired unconfirmed S3 object',
+        );
+      }
+    }
+  }
 
   // 2. Delete expired idempotency_keys (> 24h past expires_at = > 48h total)
   const idemRes = await pool.query(
@@ -55,6 +84,7 @@ export async function handleCleanupJob(pool: Pool, logger: Logger): Promise<Clea
 
   const result: CleanupResult = {
     expiredAttachments: attachRes.rowCount ?? 0,
+    deletedS3Objects,
     deletedIdempotencyKeys: idemRes.rowCount ?? 0,
     deletedRefreshSessions: sessRes.rowCount ?? 0,
     deletedNotifications: notifRes.rowCount ?? 0,

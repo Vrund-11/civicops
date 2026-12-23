@@ -251,6 +251,7 @@ export async function resolveRecipients(pool: Pool, job: NotificationJobPayload)
   const staffEvents = new Set([
     'sla.escalated',
     'report.created',
+    'report.reopened',
     'assignment.reassignment_requested',
     'report.blocked',
     'report.unblocked',

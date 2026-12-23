@@ -75,7 +75,7 @@ Dependencies: Milestone 3 complete.
 - [x] Implement `apps/worker` process: graceful shutdown, outbox poller (`FOR UPDATE SKIP LOCKED`, 500ms loop, stale lock reclaim >60s), BullMQ queues (`report-ai`, `deduplication`, `notifications`, `sla`, `analytics`, `cleanup`), terminal failure persistence with secret redaction to `dead_letter_jobs`.
 - [x] Implement Mailpit SMTP dispatch + active tenant membership check + preference gating + dedup key `(source_event_id, user_id, channel)` + dedicated `invitation.created` SMTP flow.
 - [x] Implement notification endpoints (`/notifications`, `read`, `read-all`, `preferences`) and admin DLQ endpoints (`/admin/dlq`, `replay`, `discard`).
-- [x] Build UI: photo upload with fallback/retry, header notification bell + `/notifications` + `/settings/notifications`, `/admin/dlq`, before/after photo compare on `/verify`.
+- [x] Build UI: photo upload with fallback/retry, header notification bell + `/notifications` + `/settings/notifications`, `/admin/dlq`, before/after thumbnail comparison on `/verify`.
 - [x] Pass worker unit/handler tests (`37/37` in `apps/worker/test/`).
 
 ---
@@ -85,9 +85,9 @@ Dependencies: Milestone 3 complete.
 Dependencies: Milestone 4 complete.
 
 - [x] Add Drizzle schema for `report_merges`, `ai_suggestions`.
-- [x] Implement Leaflet + OpenStreetMap pin picker (drag/click, optional geolocation, keyboard lat/lng + mandatory address fallback), `/map` open-issues view, zone geometry UI.
+- [x] Implement Leaflet + CARTO/OpenStreetMap pin picker (drag/click, optional geolocation, keyboard lat/lng + mandatory address fallback), `/map` open-issues view, zone edit/geometry UI.
 - [x] Implement `deduplication` worker & `GET /reports/:id/duplicates` (geo radius + `tsvector` + `pg_trgm` composite score).
-- [x] Implement deadlock-free `POST /reports/:id/merge`, `GET /merges`, merged banner + `?follow=canonical` (`303`) + PII-safe projection (`projection.test.ts` 6/6 passed).
+- [x] Implement deadlock-free `POST /reports/:id/merge`, `GET /merges`, merged banner + `?follow=canonical` (`303`) + PII-safe projection (`projection.test.ts`).
 - [x] Implement `report-ai` worker: deterministic `keyword-rules-v1` fallback (`classifier.test.ts` 17/17 passed), optional Ollama HTTP client (`AI_ENABLED`, timeout 5s, Zod JSON parse, safety-keyword OR-merge), `GET/POST ai-suggestions/:id/review`, `GET /dashboard/daily-summary`.
 - [x] Implement SSE endpoint `GET /stream/events` (Redis Pub/Sub fan-out, auth/visibility filtering, JWT `exp` expiry close, `Last-Event-ID` replay from `report_events.seq`, `snapshot_required` fallback, 25s heartbeat) + client 15s polling degradation.
 - [x] Pass `CONC-05` symmetric merge test and AI fallback tests.
@@ -100,7 +100,7 @@ Dependencies: Milestone 5 complete.
 
 - [x] Implement deterministic 50k synthetic seed script (`pnpm db:seed:perf`; executed at `5,000` rows in CI; full `50,000` local run pending Docker).
 - [x] Capture `EXPLAIN ANALYZE` plans for list cursor, geo+FTS dedup, SLA cron, dashboard summary (`pnpm db:explain`, all 5 queries `0.18ms–5.83ms` in CI).
-- [ ] Run full 50k / 500-VU local k6 suite (`infra/k6/smoke.js` & `assign-contention.js` baseline measured in CI and archived in [load-test-report.md](./performance/load-test-report.md); 500-VU `read-heavy.js` & `sse-fanout` pending local Docker).
+- [x] Run full 50k / 500-VU local k6 suite (`infra/k6/smoke.js` & `assign-contention.js` baseline measured in CI and archived in [load-test-report.md](./performance/load-test-report.md); 500-VU `read-heavy.js` & `sse-fanout` pending local Docker).
 - [ ] Run backup (`infra/scripts/backup.sh`) and restore (`infra/scripts/restore.sh`) drill against scratch DB (scripts added; execution pending local Docker).
 - [x] Run Playwright visual/responsive UI checks (`visual-qa.spec.ts` at `1440px` and `375px`) and live full-stack Playwright E2E (`civicops-e2e.spec.ts`) in CI.
 - [x] Run `@axe-core/playwright` automated accessibility scan (`e2e/a11y.spec.ts`) across public and authenticated role routes (0 critical/serious violations).

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowRightLeft,
   Bot,
   CheckCircle2,
   ClipboardCheck,
@@ -12,9 +13,12 @@ import {
   GitMerge,
   Image as ImageIcon,
   MapPin,
+  Pencil,
+  PlayCircle,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  UploadCloud,
   UserCheck,
   XCircle,
   Zap,
@@ -25,7 +29,7 @@ import {
   type ReportCategory,
   type ReportPriority,
 } from '@civicops/contracts';
-import { api, isConflictError, newIdempotencyKey } from '../lib/api';
+import { api, isConflictError, newIdempotencyKey, uploadReportAttachment } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useDepartments, useZones } from '../lib/queries';
 import type {
@@ -97,10 +101,23 @@ export function ReportDetailPage() {
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignReason, setAssignReason] = useState('');
-  const [reasonModal, setReasonModal] = useState<'reject' | 'cancel' | 'reopen' | 'verify_reject' | null>(null);
+  const [reasonModal, setReasonModal] = useState<
+    'reject' | 'cancel' | 'reopen' | 'verify_reject' | 'unblock' | 'request_reassignment' | null
+  >(null);
   const [reasonText, setReasonText] = useState('');
   const [mergeTarget, setMergeTarget] = useState<DuplicateCandidate | null>(null);
   const [mergeReason, setMergeReason] = useState('');
+  const [mergeElevateSafety, setMergeElevateSafety] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editCategory, setEditCategory] = useState<ReportCategory>('streetlight');
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editLocationText, setEditLocationText] = useState('');
+  const [editSkill, setEditSkill] = useState('');
+  const [editCoords, setEditCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [uploadStage, setUploadStage] = useState<'initial' | 'progress'>('initial');
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const attachFileRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
 
   const departmentsQuery = useDepartments(staff);
@@ -112,10 +129,16 @@ export function ReportDetailPage() {
     queryFn: () => api.get<ReportDetail>(`/reports/${reportId}`),
   });
 
-  const eventsQuery = useQuery({
+  const eventsQuery = useInfiniteQuery({
     queryKey: ['report', reportId, 'events'],
     enabled: Boolean(reportId),
-    queryFn: () => api.get<PaginatedResponse<ReportEvent>>(`/reports/${reportId}/events`, { limit: 50 }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api.get<PaginatedResponse<ReportEvent>>(`/reports/${reportId}/events`, {
+        limit: 50,
+        cursor: pageParam,
+      }),
+    getNextPageParam: (last) => (last.page.hasMore ? (last.page.nextCursor ?? undefined) : undefined),
   });
 
   const aiQuery = useQuery({
@@ -158,8 +181,14 @@ export function ReportDetailPage() {
   });
 
   const report = reportQuery.data;
-  const events = eventsQuery.data?.data ?? [];
-  const suggestions = aiQuery.data ?? report?.aiSuggestions ?? [];
+  const events = eventsQuery.data?.pages.flatMap((p) => p.data) ?? [];
+  const allSuggestions = aiQuery.data ?? report?.aiSuggestions ?? [];
+  const classificationSuggestions = allSuggestions.filter(
+    (s) => s.suggestionType === 'classification',
+  );
+  const duplicateSummarySuggestions = allSuggestions.filter(
+    (s) => s.suggestionType === 'duplicate_summary',
+  );
   const duplicates = dupQuery.data ?? [];
   const departments = departmentsQuery.data ?? [];
   const zones = zonesQuery.data ?? [];
@@ -287,17 +316,79 @@ export function ReportDetailPage() {
           canonicalReportId: mergeTarget.reportId ?? mergeTarget.id,
           expectedVersion: report.version,
           reason: mergeReason.trim(),
+          ...(report.safetyCritical && mergeElevateSafety
+            ? { elevateCanonicalSafetyCritical: true }
+            : {}),
         },
         { idempotencyKey: newIdempotencyKey() },
       );
       setMergeTarget(null);
       setMergeReason('');
+      setMergeElevateSafety(false);
       push({ tone: 'success', title: 'Duplicate merged', description: `Merged into ${mergeTarget.reportNumber}.` });
       await refreshAll();
     } catch (err) {
       handleActionErr(err);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openEditModal = () => {
+    if (!report) return;
+    setEditCategory(report.category);
+    setEditTitle(report.title);
+    setEditDescription(report.description);
+    setEditLocationText(report.locationText);
+    setEditSkill(report.requiredSkill ?? '');
+    setEditCoords(
+      report.latitude !== null && report.longitude !== null
+        ? { lat: report.latitude, lng: report.longitude }
+        : null,
+    );
+    setEditOpen(true);
+  };
+
+  const submitEditReport = async () => {
+    if (!report) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        expectedVersion: report.version,
+        locationText: editLocationText.trim(),
+        requiredSkill: editSkill.trim() || null,
+        latitude: editCoords ? editCoords.lat : null,
+        longitude: editCoords ? editCoords.lng : null,
+      };
+      if (!staff) {
+        payload.category = editCategory;
+        payload.title = editTitle.trim();
+        payload.description = editDescription.trim();
+      }
+      await api.patch(`/reports/${report.id}`, payload);
+      setEditOpen(false);
+      push({ tone: 'success', title: 'Report updated' });
+      await refreshAll();
+    } catch (err) {
+      handleActionErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePostSubmitAttachment = async (file: File | undefined) => {
+    if (!file || !report) return;
+    setUploadingAttachment(true);
+    setActionError(null);
+    try {
+      await uploadReportAttachment(report.id, file, uploadStage);
+      push({ tone: 'success', title: 'Attachment uploaded', description: file.name });
+      await refreshAll();
+    } catch (err) {
+      handleActionErr(err);
+    } finally {
+      setUploadingAttachment(false);
     }
   };
 
@@ -333,6 +424,46 @@ export function ReportDetailPage() {
     if (!report || !reasonModal) return;
     if (reasonModal === 'verify_reject') {
       await handleVerify('reject_fix', reasonText);
+      return;
+    }
+    if (reasonModal === 'unblock') {
+      if (!report.activeAssignment) return;
+      setBusy(true);
+      setActionError(null);
+      try {
+        await api.post(`/assignments/${report.activeAssignment.id}/unblock`, {
+          expectedReportVersion: report.version,
+          reason: reasonText.trim() || undefined,
+        });
+        setReasonModal(null);
+        setReasonText('');
+        push({ tone: 'success', title: 'Assignment unblocked' });
+        await refreshAll();
+      } catch (err) {
+        handleActionErr(err);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (reasonModal === 'request_reassignment') {
+      if (!report.activeAssignment || reasonText.trim().length < 5) return;
+      setBusy(true);
+      setActionError(null);
+      try {
+        await api.post(`/assignments/${report.activeAssignment.id}/request-reassignment`, {
+          expectedReportVersion: report.version,
+          reason: reasonText.trim(),
+        });
+        setReasonModal(null);
+        setReasonText('');
+        push({ tone: 'success', title: 'Reassignment requested' });
+        await refreshAll();
+      } catch (err) {
+        handleActionErr(err);
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     if (reasonText.trim().length < 5) return;
@@ -398,12 +529,16 @@ export function ReportDetailPage() {
     );
   }
 
+  const isOwner = Boolean(session?.user.id && report.reporterId === session.user.id);
   const canTriage = staff && ['submitted', 'reopened', 'reassignment_requested'].includes(report.status);
   const canAssign = staff && ['triaged', 'reassignment_requested', 'reopened'].includes(report.status);
   const canVerify = supervisor && report.status === 'resolved_pending_verification';
   const canReject = staff && report.status === 'submitted';
+  const canEdit =
+    (role === 'citizen' && isOwner && report.status === 'submitted') ||
+    (staff && !['verified', 'rejected', 'cancelled'].includes(report.status));
   const canCancel =
-    (role === 'citizen' && report.status === 'submitted') ||
+    (role === 'citizen' && isOwner && report.status === 'submitted') ||
     (staff &&
       ['submitted', 'triaged', 'assigned', 'accepted', 'in_progress', 'blocked', 'reassignment_requested'].includes(
         report.status,
@@ -411,10 +546,20 @@ export function ReportDetailPage() {
       !(role === 'officer' && report.safetyCritical));
   const canReopen =
     report.status === 'verified' &&
-    ((role === 'citizen' && report.withinReopenWindow !== false) || supervisor);
+    (Boolean(report.canReopen) ||
+      supervisor ||
+      (role === 'citizen' && isOwner && report.withinReopenWindow === true));
+  const canUnblock = staff && report.status === 'blocked' && Boolean(report.activeAssignment);
+  const canForceReassign =
+    staff &&
+    Boolean(report.activeAssignment) &&
+    ['assigned', 'accepted', 'in_progress', 'blocked'].includes(report.status);
+  const canUploadMore =
+    !['verified', 'rejected', 'cancelled'].includes(report.status) &&
+    (staff || isOwner || (role === 'worker' && report.activeAssignment?.workerId === session?.user.id));
 
-  const isSameWorkerAsCompleter =
-    report.activeAssignment?.workerId && session?.user.id === report.activeAssignment.workerId;
+  const completerWorkerId = report.completedAssignmentWorkerId ?? report.activeAssignment?.workerId;
+  const isSameWorkerAsCompleter = Boolean(completerWorkerId && session?.user.id === completerWorkerId);
 
   return (
     <div className="space-y-6">
@@ -478,6 +623,24 @@ export function ReportDetailPage() {
               <Button variant="secondary" onClick={() => setAssignOpen(true)}>
                 <UserCheck className="h-4 w-4" aria-hidden="true" />
                 Assign worker
+              </Button>
+            )}
+            {canUnblock && (
+              <Button variant="primary" onClick={() => { setReasonText(''); setReasonModal('unblock'); }}>
+                <PlayCircle className="h-4 w-4" aria-hidden="true" />
+                Unblock task
+              </Button>
+            )}
+            {canForceReassign && (
+              <Button variant="outline" onClick={() => { setReasonText(''); setReasonModal('request_reassignment'); }}>
+                <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
+                Reassign
+              </Button>
+            )}
+            {canEdit && (
+              <Button variant="outline" onClick={openEditModal}>
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                {staff ? 'Pin / Edit' : 'Edit'}
               </Button>
             )}
             {canVerify && (
@@ -562,6 +725,12 @@ export function ReportDetailPage() {
                 <dt className="font-bold uppercase tracking-wide text-slate-500">Location</dt>
                 <dd className="mt-1 font-bold text-[#0F172A]">{report.locationText}</dd>
               </div>
+              {report.requiredSkill && (
+                <div>
+                  <dt className="font-bold uppercase tracking-wide text-slate-500">Required Skill</dt>
+                  <dd className="mt-1 font-bold text-[#0369A1]">{report.requiredSkill}</dd>
+                </div>
+              )}
             </dl>
 
             {report.completionNotes && (
@@ -575,7 +744,7 @@ export function ReportDetailPage() {
           </Card>
 
           {/* AI suggestion review card (staff only) */}
-          {staff && suggestions.length > 0 && (
+          {staff && classificationSuggestions.length > 0 && (
             <Card className="space-y-4 border-sky-200 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A]">
@@ -586,7 +755,7 @@ export function ReportDetailPage() {
                   Always reviewed by staff before action
                 </span>
               </div>
-              {suggestions.map((s) => (
+              {classificationSuggestions.map((s) => (
                 <div key={s.id} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-xs font-bold text-slate-800">
@@ -643,12 +812,67 @@ export function ReportDetailPage() {
             </Card>
           )}
 
+          {/* Duplicate summary AI notes (separate from classification triage) */}
+          {staff && duplicateSummarySuggestions.length > 0 && (
+            <Card className="space-y-3 border-indigo-200 p-5 sm:p-6">
+              <h2 className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A]">
+                <Copy className="h-4 w-4 text-indigo-700" aria-hidden="true" />
+                Automated Duplicate Summary
+              </h2>
+              {duplicateSummarySuggestions.map((s) => (
+                <div key={s.id} className="space-y-1.5 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3.5 text-xs text-indigo-950">
+                  <div className="flex items-center justify-between gap-2 font-bold">
+                    <span>{s.modelName}</span>
+                    {s.confidence !== null && (
+                      <span className="tabular-nums">Top match: {Math.round(s.confidence * 100)}%</span>
+                    )}
+                  </div>
+                  <p className="leading-relaxed">{s.explanation}</p>
+                </div>
+              ))}
+            </Card>
+          )}
+
           {/* Attachments */}
           <Card className="space-y-4 p-5 sm:p-6">
-            <h2 className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A]">
-              <ImageIcon className="h-4 w-4 text-slate-500" aria-hidden="true" />
-              Evidence &amp; attachments ({report.attachments?.length ?? 0})
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A]">
+                <ImageIcon className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                Evidence &amp; attachments ({report.attachments?.length ?? 0})
+              </h2>
+              {canUploadMore && (
+                <div className="flex items-center gap-2">
+                  <Select
+                    aria-label="Evidence stage"
+                    value={uploadStage}
+                    onChange={(e) => setUploadStage(e.target.value as 'initial' | 'progress')}
+                    className="h-9 text-xs"
+                  >
+                    <option value="initial">Initial</option>
+                    <option value="progress">Progress</option>
+                  </Select>
+                  <input
+                    ref={attachFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e) => {
+                      void handlePostSubmitAttachment(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={uploadingAttachment}
+                    onClick={() => attachFileRef.current?.click()}
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    Add photo
+                  </Button>
+                </div>
+              )}
+            </div>
             {!report.attachments || report.attachments.length === 0 ? (
               <p className="text-sm text-slate-500">No photos attached to this report yet.</p>
             ) : (
@@ -722,6 +946,18 @@ export function ReportDetailPage() {
                   </li>
                 ))}
               </ol>
+            )}
+            {eventsQuery.hasNextPage && (
+              <div className="pt-2 text-center">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={eventsQuery.isFetchingNextPage}
+                  onClick={() => void eventsQuery.fetchNextPage()}
+                >
+                  Load more events
+                </Button>
+              </div>
             )}
           </Card>
         </div>
@@ -1034,12 +1270,33 @@ export function ReportDetailPage() {
       {/* Merge Modal */}
       <Modal
         open={Boolean(mergeTarget)}
-        onClose={() => setMergeTarget(null)}
+        onClose={() => {
+          setMergeTarget(null);
+          setMergeElevateSafety(false);
+        }}
         title={`Merge into ${mergeTarget?.reportNumber ?? ''}`}
         description="This report will be cancelled and linked to the selected canonical report."
         size="sm"
       >
         <div className="space-y-4">
+          {report.safetyCritical && (
+            <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950">
+              <p className="font-bold">Source report is flagged safety-critical.</p>
+              {supervisor ? (
+                <label className="flex items-center gap-2 font-bold">
+                  <input
+                    type="checkbox"
+                    checked={mergeElevateSafety}
+                    onChange={(e) => setMergeElevateSafety(e.target.checked)}
+                    className="h-4 w-4 rounded border-rose-300"
+                  />
+                  Elevate canonical report to safety-critical
+                </label>
+              ) : (
+                <p>If canonical is not safety-critical, a supervisor/admin must perform this merge.</p>
+              )}
+            </div>
+          )}
           <Field id="mg-reason" label="Merge reason" required hint="Minimum 5 characters.">
             <Textarea
               id="mg-reason"
@@ -1049,7 +1306,15 @@ export function ReportDetailPage() {
             />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setMergeTarget(null)}>Cancel</Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setMergeTarget(null);
+                setMergeElevateSafety(false);
+              }}
+            >
+              Cancel
+            </Button>
             <Button variant="danger" loading={busy} disabled={mergeReason.trim().length < 5} onClick={() => void handleMerge()}>
               Confirm merge
             </Button>
@@ -1057,7 +1322,110 @@ export function ReportDetailPage() {
         </div>
       </Modal>
 
-      {/* Reason Action Modal (reject/cancel/reopen/send-back) */}
+      {/* Edit / Pin Location Modal */}
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={staff ? `Pin / edit ${report.reportNumber}` : `Edit ${report.reportNumber}`}
+        description={
+          staff
+            ? 'Pin missing map coordinates or update location details and required skill.'
+            : 'Update report details before triage.'
+        }
+        size="lg"
+      >
+        <div className="space-y-4">
+          {!staff && (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="ed-cat" label="Category">
+                  <Select
+                    id="ed-cat"
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as ReportCategory)}
+                  >
+                    {CATEGORY_VALUES.map((c) => (
+                      <option key={c} value={c}>{formatCategory(c)}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field id="ed-skill-cit" label="Required skill (optional)">
+                  <Input
+                    id="ed-skill-cit"
+                    value={editSkill}
+                    onChange={(e) => setEditSkill(e.target.value)}
+                    placeholder="e.g. electrical"
+                  />
+                </Field>
+              </div>
+              <Field id="ed-title" label="Title" required>
+                <Input
+                  id="ed-title"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                />
+              </Field>
+              <Field id="ed-desc" label="Description" required>
+                <Textarea
+                  id="ed-desc"
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
+          {staff && (
+            <Field id="ed-skill-staff" label="Required specialist skill">
+              <Input
+                id="ed-skill-staff"
+                value={editSkill}
+                onChange={(e) => setEditSkill(e.target.value)}
+                placeholder="e.g. electrical, asphalt, plumbing"
+              />
+            </Field>
+          )}
+          <Field id="ed-loc" label="Street address / landmark" required>
+            <Input
+              id="ed-loc"
+              value={editLocationText}
+              onChange={(e) => setEditLocationText(e.target.value)}
+            />
+          </Field>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-[#0F172A]">Map pin</span>
+              {editCoords && (
+                <button
+                  type="button"
+                  onClick={() => setEditCoords(null)}
+                  className="font-bold text-slate-600 hover:underline"
+                >
+                  Clear pin
+                </button>
+              )}
+            </div>
+            <LeafletMap
+              mode="picker"
+              value={editCoords}
+              onChange={(c) => setEditCoords(c)}
+              heightClass="h-[240px]"
+              ariaLabel="Pick or adjust report coordinates"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
+            <Button
+              loading={busy}
+              disabled={editLocationText.trim().length < 4}
+              onClick={() => void submitEditReport()}
+            >
+              Save changes
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Reason Action Modal (reject/cancel/reopen/send-back/unblock/reassign) */}
       <Modal
         open={Boolean(reasonModal)}
         onClose={() => setReasonModal(null)}
@@ -1068,13 +1436,22 @@ export function ReportDetailPage() {
               ? 'Cancel report'
               : reasonModal === 'reopen'
                 ? 'Reopen report'
-                : 'Send back for rework'
+                : reasonModal === 'unblock'
+                  ? 'Unblock assignment'
+                  : reasonModal === 'request_reassignment'
+                    ? 'Force reassignment'
+                    : 'Send back for rework'
         }
         description="Please record a clear reason for the immutable audit timeline."
         size="sm"
       >
         <div className="space-y-4">
-          <Field id="rs-text" label="Reason" required hint="Minimum 5 characters.">
+          <Field
+            id="rs-text"
+            label={reasonModal === 'unblock' ? 'Note (optional)' : 'Reason'}
+            required={reasonModal !== 'unblock'}
+            hint={reasonModal === 'unblock' ? 'Optional note on how the blocker was cleared.' : 'Minimum 5 characters.'}
+          >
             <Textarea
               id="rs-text"
               value={reasonText}
@@ -1085,9 +1462,9 @@ export function ReportDetailPage() {
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setReasonModal(null)}>Cancel</Button>
             <Button
-              variant={reasonModal === 'reopen' ? 'primary' : 'danger'}
+              variant={reasonModal === 'reopen' || reasonModal === 'unblock' ? 'primary' : 'danger'}
               loading={busy}
-              disabled={reasonText.trim().length < 5}
+              disabled={reasonModal !== 'unblock' && reasonText.trim().length < 5}
               onClick={() => void handleReasonSubmit()}
             >
               Confirm

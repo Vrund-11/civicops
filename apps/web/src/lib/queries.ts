@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import type {
   Department,
+  MembershipListItem,
   NotificationItem,
   OrganisationSummary,
   PaginatedResponse,
@@ -67,5 +68,17 @@ export function useNotificationsPreview(enabled = true) {
       api.get<PaginatedResponse<NotificationItem> & { unreadCount?: number }>('/notifications', {
         limit: 8,
       }),
+  });
+}
+
+export function useMemberships(enabled = true) {
+  return useQuery({
+    queryKey: ['auth', 'memberships'],
+    enabled,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const res = await api.get<{ data: MembershipListItem[] }>('/auth/memberships');
+      return res.data;
+    },
   });
 }

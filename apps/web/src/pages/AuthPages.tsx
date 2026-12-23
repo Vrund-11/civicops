@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronDown, ChevronUp, KeyRound, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api, ApiError } from '../lib/api';
-import { roleHomePath } from '../lib/format';
+import { formatRole, roleHomePath } from '../lib/format';
 import { BrandMark } from '../components/AppShell';
 import { Button, ErrorBanner, Field, Input } from '../components/ui';
 
@@ -335,6 +335,38 @@ export function InviteAcceptPage() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [preview, setPreview] = useState<{
+    email: string;
+    role: string;
+    organisationName: string;
+    expired: boolean;
+    accepted: boolean;
+  } | null>(null);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void api
+      .get<{
+        email: string;
+        role: string;
+        organisationName: string;
+        expired: boolean;
+        accepted: boolean;
+      }>(`/auth/invitations/${encodeURIComponent(token)}`, undefined, { skipAuthRefresh: true })
+      .then((data) => {
+        if (active) setPreview(data);
+      })
+      .catch((err) => {
+        if (active) {
+          setPreviewErr(err instanceof Error ? err.message : 'Invitation link is invalid.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -362,8 +394,30 @@ export function InviteAcceptPage() {
   return (
     <AuthSplitLayout
       title="Accept invitation"
-      subtitle="Set your name and password to join your CivicOps organisation."
+      subtitle={
+        preview
+          ? `Join ${preview.organisationName} as ${formatRole(preview.role as never)}.`
+          : 'Set your name and password to join your CivicOps organisation.'
+      }
     >
+      {preview && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
+          <p className="font-bold">
+            Invited email: {preview.email} · Role: {formatRole(preview.role as never)}
+          </p>
+          {preview.expired && (
+            <p className="mt-1 font-bold text-[#DC2626]">This invitation has expired.</p>
+          )}
+          {preview.accepted && (
+            <p className="mt-1 font-bold text-amber-800">This invitation has already been accepted.</p>
+          )}
+        </div>
+      )}
+      {previewErr && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-900">
+          {previewErr}
+        </div>
+      )}
       {error !== null && <ErrorBanner error={error} />}
 
       <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
@@ -385,7 +439,13 @@ export function InviteAcceptPage() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </Field>
-        <Button type="submit" loading={submitting} className="w-full" size="lg">
+        <Button
+          type="submit"
+          loading={submitting}
+          disabled={Boolean(preview?.expired || preview?.accepted || previewErr)}
+          className="w-full"
+          size="lg"
+        >
           Accept &amp; sign in
         </Button>
       </form>

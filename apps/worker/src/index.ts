@@ -1,4 +1,5 @@
-import { loadDotEnvFile, loadEnv, QUEUES } from '@civicops/config';
+import { createHmac, createHash } from 'node:crypto';
+import { loadDotEnvFile, loadEnv, QUEUES, type AppEnv } from '@civicops/config';
 import { UnrecoverableError, Worker, type Job } from 'bullmq';
 import { createPool } from './db.js';
 import { extractOrganisationId, persistDeadLetterJob } from './dlq.js';
@@ -42,9 +43,74 @@ const ollamaConfig = env.AI_ENABLED
     }
   : undefined;
 
+function encodeS3Path(path: string): string {
+  return path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+async function deleteS3Object(env: AppEnv, objectKey: string): Promise<void> {
+  const endpoint = new URL(env.S3_ENDPOINT);
+  const cleanKey = objectKey.replace(/^\/+/, '');
+  const rawPath = env.S3_FORCE_PATH_STYLE
+    ? `/${env.S3_BUCKET}/${cleanKey}`
+    : `/${cleanKey}`;
+  const canonicalUri = encodeS3Path(rawPath);
+  const host = env.S3_FORCE_PATH_STYLE ? endpoint.host : `${env.S3_BUCKET}.${endpoint.host}`;
+  const targetUrl = `${endpoint.origin}${canonicalUri}`;
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = createHash('sha256').update('').digest('hex');
+
+  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+  const canonicalRequest = [
+    'DELETE',
+    canonicalUri,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const scope = `${dateStamp}/${env.S3_REGION}/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    scope,
+    createHash('sha256').update(canonicalRequest).digest('hex'),
+  ].join('\n');
+
+  const hmac = (key: Buffer | string, data: string) =>
+    createHmac('sha256', key).update(data).digest();
+  const kDate = hmac(`AWS4${env.S3_SECRET_KEY}`, dateStamp);
+  const kRegion = hmac(kDate, env.S3_REGION);
+  const kService = hmac(kRegion, 's3');
+  const kSigning = hmac(kService, 'aws4_request');
+  const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+  const authorization = `AWS4-HMAC-SHA256 Credential=${env.S3_ACCESS_KEY}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+  const res = await fetch(targetUrl, {
+    method: 'DELETE',
+    headers: {
+      Host: host,
+      'x-amz-date': amzDate,
+      'x-amz-content-sha256': payloadHash,
+      Authorization: authorization,
+    },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`S3 DELETE ${res.status}`);
+  }
+}
+
 function assertReportJobPayload(
   job: Job,
-): { outboxId?: string; organisationId: string; reportId: string } {
+): { outboxId?: string; organisationId: string; reportId: string; eventType?: string } {
   const data = (job.data ?? {}) as Record<string, unknown>;
   const organisationId = data.organisationId;
   const reportId =
@@ -63,6 +129,12 @@ function assertReportJobPayload(
     outboxId: typeof data.outboxId === 'string' ? data.outboxId : undefined,
     organisationId,
     reportId,
+    eventType:
+      typeof data.eventType === 'string'
+        ? data.eventType
+        : typeof job.name === 'string'
+          ? job.name
+          : undefined,
   };
 }
 
@@ -177,7 +249,10 @@ const workers: Worker[] = [
   ),
   new Worker(
     QUEUES.CLEANUP,
-    async () => handleCleanupJob(pool, logger),
+    async () =>
+      handleCleanupJob(pool, logger, {
+        deleteObject: (objectKey) => deleteS3Object(env, objectKey),
+      }),
     { connection: workerRedis, concurrency: QUEUE_CONCURRENCY[QUEUES.CLEANUP] },
   ),
 ];

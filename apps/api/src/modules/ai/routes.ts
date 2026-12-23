@@ -4,6 +4,7 @@ import { ERROR_CODES, reviewAiSuggestionSchema } from '@civicops/contracts';
 import { aiSuggestions, reports } from '../../db/schema/index.js';
 import { appendReportEvent } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
+import { assertStaffJurisdiction } from '../../lib/projection.js';
 import { parseUuidParam, type ModuleDeps } from '../../lib/context.js';
 
 export async function registerAiRoutes(
@@ -19,7 +20,11 @@ export async function registerAiRoutes(
       const reportId = parseUuidParam((req.params as { reportId?: string }).reportId, 'reportId');
 
       const [report] = await db
-        .select({ id: reports.id })
+        .select({
+          id: reports.id,
+          departmentId: reports.departmentId,
+          zoneId: reports.zoneId,
+        })
         .from(reports)
         .where(
           and(
@@ -32,6 +37,7 @@ export async function registerAiRoutes(
       if (!report) {
         throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
       }
+      assertStaffJurisdiction(actor, report);
 
       const rows = await db
         .select({
@@ -85,6 +91,26 @@ export async function registerAiRoutes(
       const body = reviewAiSuggestionSchema.parse(req.body);
 
       const updated = await db.transaction(async (tx) => {
+        const [report] = await tx
+          .select({
+            id: reports.id,
+            departmentId: reports.departmentId,
+            zoneId: reports.zoneId,
+          })
+          .from(reports)
+          .where(
+            and(
+              eq(reports.id, reportId),
+              eq(reports.organisationId, orgId),
+              isNull(reports.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!report) {
+          throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Report not found.');
+        }
+        assertStaffJurisdiction(actor, report);
+
         const [existing] = await tx
           .select()
           .from(aiSuggestions)

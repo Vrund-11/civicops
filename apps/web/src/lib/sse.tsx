@@ -20,10 +20,13 @@ export function SseProvider({ children }: { children: ReactNode }) {
   const retryTimerRef = useRef<number | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const attemptsRef = useRef(0);
+  const lastEventIdRef = useRef<string | null>(null);
+  const orgId = session?.organisation?.id ?? null;
 
   useEffect(() => {
-    if (!session) {
+    if (!orgId) {
       setStatus('polling');
+      lastEventIdRef.current = null;
       return;
     }
 
@@ -61,10 +64,16 @@ export function SseProvider({ children }: { children: ReactNode }) {
     };
 
     const handleDomainEvent = (raw: MessageEvent) => {
+      if (raw.lastEventId) {
+        lastEventIdRef.current = raw.lastEventId;
+      }
       let reportId: string | undefined;
       try {
-        const parsed = JSON.parse(String(raw.data)) as { reportId?: string | null };
+        const parsed = JSON.parse(String(raw.data)) as { reportId?: string | null; seq?: number };
         if (parsed.reportId) reportId = parsed.reportId;
+        if (!raw.lastEventId && typeof parsed.seq === 'number') {
+          lastEventIdRef.current = String(parsed.seq);
+        }
       } catch {
         // Ignore parse error, still invalidate broad lists
       }
@@ -80,8 +89,11 @@ export function SseProvider({ children }: { children: ReactNode }) {
 
     const connect = () => {
       if (disposed) return;
+      const qs = lastEventIdRef.current
+        ? `?lastEventId=${encodeURIComponent(lastEventIdRef.current)}`
+        : '';
       try {
-        source = new EventSource('/api/v1/stream/events', { withCredentials: true });
+        source = new EventSource(`/api/v1/stream/events${qs}`, { withCredentials: true });
       } catch {
         setStatus('polling');
         startPolling();
@@ -101,6 +113,8 @@ export function SseProvider({ children }: { children: ReactNode }) {
         'report.triaged',
         'report.rejected',
         'report.cancelled',
+        'report.updated',
+        'report.updated_location',
         'report.in_progress',
         'report.blocked',
         'report.unblocked',
@@ -119,6 +133,32 @@ export function SseProvider({ children }: { children: ReactNode }) {
       ]) {
         source.addEventListener(evtName, handleDomainEvent);
       }
+
+      source.addEventListener('auth_expired', () => {
+        if (disposed) return;
+        source?.close();
+        source = null;
+        setStatus('reconnecting');
+        void (async () => {
+          try {
+            const res = await fetch('/api/v1/auth/refresh', {
+              method: 'POST',
+              credentials: 'include',
+            });
+            if (!disposed && res.ok) {
+              attemptsRef.current = 0;
+              connect();
+              return;
+            }
+          } catch {
+            // Fall through to backoff reconnect
+          }
+          if (!disposed) {
+            startPolling();
+            retryTimerRef.current = window.setTimeout(connect, 4000);
+          }
+        })();
+      });
 
       source.onerror = () => {
         if (disposed) return;
@@ -139,7 +179,7 @@ export function SseProvider({ children }: { children: ReactNode }) {
       clearTimers();
       source?.close();
     };
-  }, [session, queryClient]);
+  }, [orgId, queryClient]);
 
   return <SseContext.Provider value={status}>{children}</SseContext.Provider>;
 }
